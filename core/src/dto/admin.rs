@@ -12,6 +12,9 @@ pub struct SettingItem {
     pub label: String,
     pub description: Option<String>,
     pub input_type: String, // "checkbox", "text", "password", "number", "textarea", etc.
+    /// Choices for "select" inputs
+    #[serde(default)]
+    pub options: Vec<String>,
 }
 
 /// Settings tab

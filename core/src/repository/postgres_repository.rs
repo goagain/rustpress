@@ -106,6 +106,7 @@ impl PostRepository for PostgresPostRepository {
             active_model.title = Set(post.title);
             active_model.content = Set(post.content);
             active_model.category = Set(post.category);
+            active_model.description = Set(post.description);
             active_model.author_id = Set(post.author_id);
             // updated_at is automatically updated by ActiveModelBehavior::before_save
             active_model.archived_at = Set(post.archived_at);

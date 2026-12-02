@@ -1,7 +1,9 @@
 use crate::dto::admin::{
     AdminSettingsTabsResponse, AdminSettingsUpdateRequest, SettingItem, SettingsTab,
 };
+use crate::api::admin_api::settings_helper::{encode_setting, get_all_settings};
 use crate::repository::{PostRepository, UserRepository};
+use crate::theme::{ACTIVE_THEME_KEY, SettingType, ThemeManager};
 use axum::{
     extract::{Extension, State},
     http::StatusCode,
@@ -36,15 +38,19 @@ pub async fn get_settings_tabs<
     // Get database connection from state
     let db = get_db_connection(&state);
 
-    let settings_models = settings::Entity::find().all(&*db).await.map_err(|e| {
+    let settings_map = get_all_settings(&db).await.map_err(|e| {
         tracing::error!("Failed to fetch settings: {}", e);
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
 
-    let mut settings_map = HashMap::new();
-    for setting in settings_models {
-        settings_map.insert(setting.key.clone(), setting.value);
-    }
+    let text = |key: &str, default: &str| {
+        serde_json::Value::String(
+            settings_map
+                .get(key)
+                .cloned()
+                .unwrap_or_else(|| default.to_string()),
+        )
+    };
 
     // Define settings tabs structure
     let tabs = vec![
@@ -64,6 +70,7 @@ pub async fn get_settings_tabs<
                             .clone(),
                     ),
                     input_type: "text".to_string(),
+                    options: vec![],
                 },
                 SettingItem {
                     key: "site_description".to_string(),
@@ -76,6 +83,26 @@ pub async fn get_settings_tabs<
                             .clone(),
                     ),
                     input_type: "textarea".to_string(),
+                    options: vec![],
+                },
+                SettingItem {
+                    key: "site_url".to_string(),
+                    label: "Site URL".to_string(),
+                    description: Some(
+                        "Public address, e.g. https://example.com. Needed for link previews, the RSS feed and the sitemap"
+                            .to_string(),
+                    ),
+                    value: text("site_url", ""),
+                    input_type: "text".to_string(),
+                    options: vec![],
+                },
+                SettingItem {
+                    key: "site_language".to_string(),
+                    label: "Site Language".to_string(),
+                    description: Some("Language code of your content, e.g. en or zh-CN".to_string()),
+                    value: text("site_language", "en"),
+                    input_type: "text".to_string(),
+                    options: vec![],
                 },
                 SettingItem {
                     key: "posts_per_page".to_string(),
@@ -88,6 +115,7 @@ pub async fn get_settings_tabs<
                             .clone(),
                     ),
                     input_type: "number".to_string(),
+                    options: vec![],
                 },
                 SettingItem {
                     key: "external_registration".to_string(),
@@ -100,6 +128,7 @@ pub async fn get_settings_tabs<
                             .unwrap_or(false),
                     ),
                     input_type: "checkbox".to_string(),
+                    options: vec![],
                 },
                 SettingItem {
                     key: "maintenance_mode".to_string(),
@@ -112,9 +141,11 @@ pub async fn get_settings_tabs<
                             .unwrap_or(false),
                     ),
                     input_type: "checkbox".to_string(),
+                    options: vec![],
                 },
             ],
         },
+        appearance_tab(&state.themes, &settings_map),
         SettingsTab {
             id: "content".to_string(),
             label: "Content".to_string(),
@@ -131,6 +162,7 @@ pub async fn get_settings_tabs<
                             .clone(),
                     ),
                     input_type: "text".to_string(),
+                    options: vec![],
                 },
                 SettingItem {
                     key: "auto_publish_comments".to_string(),
@@ -145,6 +177,7 @@ pub async fn get_settings_tabs<
                             .unwrap_or(false),
                     ),
                     input_type: "checkbox".to_string(),
+                    options: vec![],
                 },
             ],
         },
@@ -164,6 +197,7 @@ pub async fn get_settings_tabs<
                             .clone(),
                     ),
                     input_type: "text".to_string(),
+                    options: vec![],
                 },
                 SettingItem {
                     key: "plugin_install_dir".to_string(),
@@ -176,6 +210,7 @@ pub async fn get_settings_tabs<
                             .clone(),
                     ),
                     input_type: "text".to_string(),
+                    options: vec![],
                 },
             ],
         },
@@ -213,6 +248,12 @@ pub async fn update_settings<
     // Get database connection from state
     let db = get_db_connection(&state);
 
+    if let Some(theme) = updates.settings.get(ACTIVE_THEME_KEY)
+        && !theme.as_str().is_some_and(|id| state.themes.get(id).is_some())
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
     // Update each setting
     for (key, value) in &updates.settings {
         // Try to find existing setting
@@ -225,7 +266,7 @@ pub async fn update_settings<
         if let Some(setting) = existing_setting {
             // Update existing setting
             let mut setting: settings::ActiveModel = setting.into();
-            setting.value = Set(value.to_string());
+            setting.value = Set(encode_setting(value));
             setting.update(&*db).await.map_err(|e| {
                 tracing::error!("Failed to update setting {}: {}", key, e);
                 StatusCode::INTERNAL_SERVER_ERROR
@@ -234,7 +275,7 @@ pub async fn update_settings<
             // Insert new setting
             let new_setting = settings::ActiveModel {
                 key: Set(key.clone()),
-                value: Set(value.to_string()),
+                value: Set(encode_setting(value)),
                 ..Default::default()
             };
             new_setting.insert(&*db).await.map_err(|e| {
@@ -246,6 +287,47 @@ pub async fn update_settings<
 
     // Return updated settings tabs
     get_settings_tabs(State(state), Extension(current_user)).await
+}
+
+/// Theme selection, plus the settings the active theme declares
+fn appearance_tab(themes: &ThemeManager, settings: &HashMap<String, String>) -> SettingsTab {
+    let theme = themes.active(settings);
+    let mut items = vec![SettingItem {
+        key: ACTIVE_THEME_KEY.to_string(),
+        label: "Theme".to_string(),
+        description: Some(theme.manifest.description.clone()),
+        value: serde_json::Value::String(theme.id.clone()),
+        input_type: "select".to_string(),
+        options: themes.list(),
+    }];
+    let values = theme.settings(settings);
+    for (name, setting) in &theme.manifest.settings {
+        let value = values[name].clone();
+        items.push(SettingItem {
+            key: theme.setting_key(name),
+            label: setting.label.clone(),
+            description: setting.description.clone(),
+            value: match setting.kind {
+                SettingType::Checkbox => serde_json::Value::Bool(value == "true"),
+                _ => serde_json::Value::String(value),
+            },
+            input_type: match setting.kind {
+                SettingType::Text => "text",
+                SettingType::Textarea => "textarea",
+                SettingType::Color => "color",
+                SettingType::Select => "select",
+                SettingType::Checkbox => "checkbox",
+            }
+            .to_string(),
+            options: setting.options.clone(),
+        });
+    }
+    SettingsTab {
+        id: "appearance".to_string(),
+        label: "Appearance".to_string(),
+        description: Some("Theme and its options".to_string()),
+        items,
+    }
 }
 
 // Helper function to get database connection from state

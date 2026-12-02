@@ -38,6 +38,7 @@ export interface SettingItem {
   label: string;
   description?: string;
   input_type: string;
+  options?: string[];
 }
 
 export interface SettingsTab {

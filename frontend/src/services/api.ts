@@ -222,7 +222,7 @@ export const api = {
 
   // Post version management
   async getPostVersions(postId: string): Promise<PostVersionResponse[]> {
-    const response = await fetch(`${API_BASE_URL}/posts/${postId}/versions`);
+    const response = await authenticatedFetch(`${API_BASE_URL}/posts/${postId}/versions`);
     if (!response.ok) {
       throw new Error('Failed to get post versions');
     }
@@ -235,7 +235,7 @@ export const api = {
   },
 
   async getPostVersion(postId: string, versionId: string): Promise<PostVersionResponse> {
-    const response = await fetch(`${API_BASE_URL}/posts/${postId}/versions/${versionId}`);
+    const response = await authenticatedFetch(`${API_BASE_URL}/posts/${postId}/versions/${versionId}`);
     if (!response.ok) {
       throw new Error('Failed to get post version');
     }

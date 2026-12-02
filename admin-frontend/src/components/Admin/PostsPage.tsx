@@ -95,6 +95,12 @@ export function PostsPage() {
                     {new Date(item.post.created_at).toLocaleDateString()}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
+                    <a
+                      href={`/posts/${item.post.id}/edit`}
+                      className="mr-2 px-3 py-1 bg-gray-100 text-gray-800 rounded text-sm hover:bg-gray-200"
+                    >
+                      Edit
+                    </a>
                     <button
                       onClick={() => handleDeletePost(item.post.id.toString())}
                       className="px-3 py-1 bg-red-100 text-red-800 rounded text-sm hover:bg-red-200"

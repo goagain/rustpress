@@ -38,6 +38,7 @@ services:
     volumes:
       - uploads_data:/app/uploads
       - ./installed_plugins:/app/installed_plugins
+      - ./themes:/app/themes:ro
     depends_on:
       postgres:
         condition: service_healthy

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block main %}
+<article class="post">
+  <header>
+    <h1>{{ post.title }}</h1>
+    <p class="meta">
+      <time datetime="{{ post.date }}">{{ post.date | date("%Y-%m-%d") }}</time>
+      {%- if post.category %}
+      <a href="{{ post.category.url }}">{{ post.category.name }}</a>
+      {%- endif %}
+      <span>{{ post.reading_minutes }} min read</span>
+    </p>
+  </header>
+  <div class="prose">
+{{ post.html }}
+  </div>
+</article>
+{%- set more = get_posts(category=post.category.name, limit=4) if post.category else get_posts(limit=4) %}
+{%- set others = more | rejectattr("id", "eq", post.id) | list %}
+{%- if others %}
+<aside class="more" aria-labelledby="more">
+  <h2 id="more" class="section-title">{{ "More in " ~ post.category.name if post.category else "More writing" }}</h2>
+  <ul>
+    {%- for other in others[:3] %}
+    <li><a href="{{ other.url }}">{{ other.title }}</a></li>
+    {%- endfor %}
+  </ul>
+</aside>
+{%- endif %}
+{% endblock %}

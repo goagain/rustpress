@@ -17,6 +17,7 @@ export function AdminPanel({ children }: AdminPanelProps) {
 
   const settingsSubTabs = [
     { id: 'general', label: 'General', path: 'settings/general' },
+    { id: 'appearance', label: 'Appearance', path: 'settings/appearance' },
     { id: 'openai', label: 'OpenAI', path: 'settings/openai' },
   ];
 
@@ -32,6 +33,7 @@ export function AdminPanel({ children }: AdminPanelProps) {
   const getActiveSubTab = () => {
     const path = location.pathname;
     if (path.includes('/settings/openai')) return 'openai';
+    if (path.includes('/settings/appearance')) return 'appearance';
     return 'general';
   };
 

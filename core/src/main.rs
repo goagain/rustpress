@@ -16,6 +16,7 @@ mod repository;
 mod rpk;
 mod seed;
 mod storage;
+mod theme;
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Initialize color-eyre for better error reporting with stack traces

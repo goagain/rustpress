@@ -77,12 +77,15 @@ Future enhancements include:
   - Analytics and reporting
   - User activity monitoring
 
-- **Theme System**
-  - Customizable frontend themes
-  - Theme marketplace
-  - Theme editor and customization tools
-  - Live preview functionality
-  - Responsive theme templates
+- **Theme Marketplace**
+  - Theme discovery and installation
+  - Live preview
+
+## 🎨 Themes
+
+Public pages are rendered on the server by a theme, so search engines and link previews see the full content. Themes contain templates, CSS and settings but no code. See [THEMES.md](THEMES.md) to make one.
+
+The React app in `frontend` is only for writing: sign in at `/write`. Set **Site URL** under Admin > Settings to enable the RSS feed (`/feed.xml`), the sitemap and canonical links.
 
 ## 🔌 Plugin System
 

@@ -1,33 +1,29 @@
-import { useParams, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import { CreatePost } from '../Blog/CreatePost';
+import { api } from '../../services/api';
 import type { PostResponse } from '../../types';
 
-interface EditPostPageProps {
-  editingPost: PostResponse | null;
-}
-
-export function EditPostPage({ editingPost }: EditPostPageProps) {
-  const { id } = useParams<{ id: string }>();
+export function EditPostPage() {
+  const { id = '' } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const [post, setPost] = useState<PostResponse | null>(null);
+  const [error, setError] = useState('');
 
-  if (!id || !editingPost) {
-    return <div>Post ID and editing post data are required</div>;
-  }
+  useEffect(() => {
+    let current = true;
+    api.getPost(id).then(
+      (loaded) => current && setPost(loaded),
+      () => current && setError('This post could not be loaded. It may have been deleted.')
+    );
+    return () => {
+      current = false;
+    };
+  }, [id]);
 
-  const handleSuccess = () => {
-    navigate('/');
-  };
+  if (error) return <p className="notice-error">{error}</p>;
+  if (!post) return <p className="text-soft">Loading post…</p>;
 
-  const handleCancel = () => {
-    navigate('/');
-  };
-
-  return (
-    <CreatePost
-      postId={editingPost.id}
-      initialPost={editingPost}
-      onSuccess={handleSuccess}
-      onCancel={handleCancel}
-    />
-  );
+  const close = () => navigate('/write');
+  return <CreatePost key={post.id} postId={post.id} initialPost={post} onSuccess={close} onCancel={close} />;
 }

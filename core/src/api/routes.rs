@@ -1,5 +1,5 @@
 use crate::api::admin_api;
-use crate::api::page_controller::{serve_admin_spa, serve_spa};
+use crate::api::page_controller::*;
 use crate::api::post_controller::{ApiDoc, *};
 use crate::api::upload_controller::*;
 use crate::api::user_controller::*;
@@ -160,11 +160,20 @@ pub fn create_router<
         // Serve main frontend static files (only assets directory)
         // This ensures static assets (JS, CSS) are served, but SPA routes fall through to fallback
         .nest_service("/assets", ServeDir::new("frontend/dist/assets"))
-        // SPA fallback - serve index.html for all non-API routes
-        // This must be last so API routes take precedence
-        // When user visits /posts/123, this handler will return index.html
-        // and the frontend React Router will handle the routing
-        .fallback(serve_spa)
+        // Writing app (React)
+        .route("/login", get(serve_spa))
+        .route("/write", get(serve_spa))
+        .route("/posts/create", get(serve_spa))
+        .route("/posts/:id/edit", get(serve_spa))
+        // Public pages, rendered by the active theme
+        .route("/", get(home_page::<PR, UR, SB>))
+        .route("/posts/:id", get(post_page::<PR, UR, SB>))
+        .route("/category/:slug", get(category_page::<PR, UR, SB>))
+        .route("/feed.xml", get(feed::<PR, UR, SB>))
+        .route("/sitemap.xml", get(sitemap::<PR, UR, SB>))
+        .route("/theme/variables.css", get(theme_variables::<PR, UR, SB>))
+        .route("/theme/assets/*path", get(theme_asset::<PR, UR, SB>))
+        .fallback(not_found_page::<PR, UR, SB>)
         .layer(
             CorsLayer::new()
                 .allow_origin(AllowOrigin::any())

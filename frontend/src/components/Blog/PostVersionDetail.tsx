@@ -34,14 +34,14 @@ export function PostVersionDetail({ postId, versionId, onBack }: PostVersionDeta
   if (loading) {
     return (
       <div className="flex items-center justify-center py-12">
-        <div className="text-slate-400">Loading...</div>
+        <div className="text-soft">Loading...</div>
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg">
+      <div className="notice-error">
         {error}
       </div>
     );
@@ -49,21 +49,21 @@ export function PostVersionDetail({ postId, versionId, onBack }: PostVersionDeta
 
   if (!version) {
     return (
-      <div className="text-center py-12 text-slate-500">
+      <div className="text-center py-12 text-soft">
         <p>Version not found</p>
       </div>
     );
   }
 
   return (
-    <article className="bg-white rounded-xl border border-slate-200 p-8">
+    <article className="bg-paper rounded-md border border-rule p-8">
       {/* Historical version banner */}
-      <div className="mb-6 p-4 bg-amber-50 border border-amber-200 rounded-lg">
-        <div className="flex items-center gap-2 text-amber-800">
+      <div className="mb-6 p-4 bg-tint border border-rule rounded-lg">
+        <div className="flex items-center gap-2 text-ink">
           <Archive size={20} />
           <span className="font-semibold">Historical Version</span>
         </div>
-        <p className="text-sm text-amber-700 mt-1">
+        <p className="text-sm text-soft mt-1">
           You are viewing a historical version of this post. This is not the current version.
         </p>
       </div>
@@ -72,7 +72,7 @@ export function PostVersionDetail({ postId, versionId, onBack }: PostVersionDeta
         {onBack && (
           <button
             onClick={onBack}
-            className="inline-flex items-center gap-2 text-slate-600 hover:text-orange-600 transition-colors"
+            className="inline-flex items-center gap-2 text-soft hover:text-accent transition-colors"
           >
             <ArrowLeft size={20} />
             Back to Versions
@@ -82,14 +82,14 @@ export function PostVersionDetail({ postId, versionId, onBack }: PostVersionDeta
 
       <header className="mb-8">
         <div className="flex items-center gap-3 mb-4 flex-wrap">
-          <span className="inline-flex items-center gap-1 px-3 py-1 bg-orange-100 text-orange-700 text-sm font-medium rounded-full">
+          <span className="inline-flex items-center gap-1 px-3 py-1 bg-tint text-sm font-medium rounded-full">
             <Tag size={14} />
             {version.category}
           </span>
-          <span className="inline-flex items-center gap-1 px-3 py-1 bg-slate-100 text-slate-700 text-sm font-medium rounded-full">
+          <span className="inline-flex items-center gap-1 px-3 py-1 bg-tint text-ink text-sm font-medium rounded-full">
             <span className="font-semibold">Version {version.version_number}</span>
           </span>
-          <span className="inline-flex items-center gap-1 text-sm text-slate-500">
+          <span className="inline-flex items-center gap-1 text-sm text-soft">
             <Calendar size={14} />
             {new Date(version.created_at).toLocaleDateString('en-US', {
               year: 'numeric',
@@ -97,7 +97,7 @@ export function PostVersionDetail({ postId, versionId, onBack }: PostVersionDeta
               day: 'numeric',
             })}
           </span>
-          <span className="inline-flex items-center gap-1 text-sm text-slate-500">
+          <span className="inline-flex items-center gap-1 text-sm text-soft">
             <Clock size={14} />
             {new Date(version.created_at).toLocaleTimeString('en-US', {
               hour: '2-digit',
@@ -106,13 +106,13 @@ export function PostVersionDetail({ postId, versionId, onBack }: PostVersionDeta
           </span>
         </div>
         {version.change_note && (
-          <div className="mb-4 p-3 bg-slate-50 border border-slate-200 rounded-lg">
-            <p className="text-sm text-slate-600">
+          <div className="mb-4 p-3 bg-tint border border-rule rounded-lg">
+            <p className="text-sm text-soft">
               <span className="font-semibold">Change Note:</span> {version.change_note}
             </p>
           </div>
         )}
-        <h1 className="text-4xl font-extrabold text-slate-900 leading-tight mb-4">
+        <h1 className="text-4xl font-extrabold text-ink leading-tight mb-4">
           {version.title}
         </h1>
       </header>

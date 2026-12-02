@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% from "macros.html" import ledger, pager %}
+{% block main %}
+<h1 class="page-title">{{ page.title or site.title }}</h1>
+{{ ledger(posts) }}
+{{ pager(page) }}
+{% endblock %}

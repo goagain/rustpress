@@ -41,6 +41,7 @@ pub struct ExtendedAppState<
     pub storage: Arc<SB>,
     pub db: Arc<sea_orm::DatabaseConnection>,
     pub plugin_registry: Arc<crate::plugin::registry::PluginRegistry>,
+    pub themes: crate::theme::ThemeManager,
 }
 
 impl<PR: PostRepository, UR: UserRepository, SB: crate::storage::StorageBackend>
@@ -57,6 +58,7 @@ impl<PR: PostRepository, UR: UserRepository, SB: crate::storage::StorageBackend>
             storage,
             db: Arc::new(db),
             plugin_registry,
+            themes: crate::theme::ThemeManager::new("themes"),
         }
     }
 }
@@ -117,8 +119,8 @@ pub async fn get_post<
     };
 
     match state.app_state.post_repository.find_by_id(&id_num).await {
-        Ok(Some(post)) => Ok(Json(PostResponse::from(post))),
-        Ok(None) => Err(StatusCode::NOT_FOUND),
+        Ok(Some(post)) if post.deleted_at.is_none() => Ok(Json(PostResponse::from(post))),
+        Ok(_) => Err(StatusCode::NOT_FOUND),
         Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
     }
 }

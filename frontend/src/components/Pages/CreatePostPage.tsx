@@ -3,19 +3,6 @@ import { CreatePost } from '../Blog/CreatePost';
 
 export function CreatePostPage() {
   const navigate = useNavigate();
-
-  const handleSuccess = () => {
-    navigate('/');
-  };
-
-  const handleCancel = () => {
-    navigate('/');
-  };
-
-  return (
-    <CreatePost
-      onSuccess={handleSuccess}
-      onCancel={handleCancel}
-    />
-  );
+  const close = () => navigate('/write');
+  return <CreatePost onSuccess={close} onCancel={close} />;
 }

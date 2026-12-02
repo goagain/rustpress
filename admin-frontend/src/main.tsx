@@ -22,6 +22,10 @@ root.render(
         <Route index element={<Navigate to="/settings/general" replace />} />
         <Route path="settings" element={<Navigate to="/settings/general" replace />} />
         <Route path="settings/general" element={<GeneralSettingsPage />} />
+        <Route
+          path="settings/appearance"
+          element={<GeneralSettingsPage key="appearance" tabId="appearance" />}
+        />
         <Route path="settings/openai" element={<OpenAISettingsPage />} />
         <Route path="users" element={<UsersPage />} />
         <Route path="posts" element={<PostsPage />} />
