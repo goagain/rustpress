@@ -9,7 +9,6 @@ use crate::dto::openai::ChatCompletionRequest;
 use crate::plugin::rustpress::plugin::ai::*;
 use std::sync::Arc;
 
-#[async_trait::async_trait]
 impl Host for super::super::PluginHostState {
     async fn chat_completion(
         &mut self,
@@ -18,10 +17,14 @@ impl Host for super::super::PluginHostState {
         Result<crate::plugin::rustpress::plugin::ai::ChatCompletionResponse, String>,
         wasmtime::Error,
     > {
-        let ai_service = self.ai_service.as_ref().unwrap();
-
-        if self.ai_service.as_ref().is_none() {
-            return Err(anyhow::anyhow!("AI service is not available").into());
+        let Some(ai_service) = self.ai_service.as_ref() else {
+            return Ok(Err("AI service is not available".to_string()));
+        };
+        // Every AI call fires this hook, so allowing one here would recurse forever
+        if self.hook == "action_ai_token_used" {
+            return Ok(Err(
+                "AI cannot be used while handling action_ai_token_used".to_string()
+            ));
         }
         // Check if plugin has AI chat permission
         if !self.granted_permissions.contains("ai:chat") {

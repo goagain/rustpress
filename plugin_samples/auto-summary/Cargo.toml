@@ -37,7 +37,8 @@ hooks = [
 # Required permissions - plugin cannot function without these
 required = [
     "ai:chat",            # AI chat completion access
-    "posts:list_categories", # List categories access
+    "post:write",         # Receive and modify posts (filter_post_published)
+    "post:list_category", # List categories access
 ]
 
 # Optional permissions - enhance functionality but not required

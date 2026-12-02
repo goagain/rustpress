@@ -1,15 +1,34 @@
 //! Plugin Registry - Manages loaded plugins and their hook mappings
 
 use crate::ai::AiService;
-use crate::plugin::engine::PluginEngine;
+use crate::plugin::engine::{CALL_TIMEOUT, PluginEngine};
 use crate::plugin::exports::rustpress::plugin::event_handler::{
     OnPostPublishedData, PluginActionEvent, PluginFilterEvent,
 };
+use crate::plugin::hook_registry::HookRegistry;
 use crate::plugin::loaded_plugin::LoadedPlugin;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::RwLock;
+
+/// Permissions an administrator has granted, if any were stored
+fn stored_permissions(plugin: &crate::entity::plugins::Model) -> Option<HashSet<String>> {
+    serde_json::from_value(plugin.granted_permissions.clone()?).ok()
+}
+
+/// Permissions to grant: everything required, plus the optional ones that were
+/// both declared in the manifest and approved.
+fn resolve_permissions(
+    declared: &crate::dto::plugin::ManifestPermissions,
+    approved: &HashMap<String, bool>,
+) -> HashSet<String> {
+    let optional = declared
+        .optional
+        .iter()
+        .filter(|p| approved.get(*p).copied().unwrap_or(false));
+    declared.required.iter().chain(optional).cloned().collect()
+}
 
 /// Plugin registry that manages loaded plugins and their hook mappings
 #[derive(Clone)]
@@ -46,78 +65,28 @@ impl PluginRegistry {
         rpk_data: &[u8],
         plugin_model: &crate::entity::plugins::Model,
     ) -> Result<LoadedPlugin, Box<dyn std::error::Error + Send + Sync>> {
-        use std::fs;
-        use tokio::task;
+        let package = crate::rpk::parse_rpk(rpk_data)?;
+        let manifest = package.manifest;
 
-        // Create a temporary directory for extraction
-        let temp_id = format!("temp_{}", chrono::Utc::now().timestamp());
-        let extract_dir = self.rpk_processor.cache_dir().join(&temp_id);
-
-        // Clone data for the blocking task
-        let rpk_data_clone = rpk_data.to_vec();
-        let extract_dir_clone = extract_dir.clone();
-
-        // Extract the RPK (zip) data to the temporary directory
-        task::spawn_blocking(move || {
-            fs::create_dir_all(&extract_dir_clone)?;
-            let cursor = std::io::Cursor::new(rpk_data_clone);
-            let mut archive = zip::ZipArchive::new(cursor)?;
-            for i in 0..archive.len() {
-                let mut file_in_zip = archive.by_index(i)?;
-                let out_path = extract_dir_clone.join(file_in_zip.name());
-                if file_in_zip.name().ends_with('/') {
-                    fs::create_dir_all(&out_path)?;
-                } else {
-                    if let Some(p) = out_path.parent() {
-                        if !p.exists() {
-                            fs::create_dir_all(&p)?;
-                        }
-                    }
-                    let mut out_file = fs::File::create(&out_path)?;
-                    std::io::copy(&mut file_in_zip, &mut out_file)?;
-                }
-            }
-            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
-        })
-        .await??;
-
-        // Read the manifest to get plugin info
-        let manifest_path = extract_dir.join("manifest.toml");
-        let manifest_content = fs::read_to_string(&manifest_path)?;
-        let manifest: crate::dto::plugin::PluginManifest = toml::from_str(&manifest_content)?;
-
-        // Locate the .wasm file
-        let plugin_wasm_path = extract_dir.join("plugin.wasm");
-        if !plugin_wasm_path.exists() {
-            let _ = fs::remove_dir_all(&extract_dir);
-            return Err("plugin.wasm not found in RPK package".into());
+        // The file on disk must be the plugin that was reviewed and enabled
+        if manifest.package.id != plugin_model.plugin_id
+            || manifest.package.version != plugin_model.version
+        {
+            return Err("RPK manifest does not match the installed plugin".into());
         }
 
-        // Load the WASM plugin
-        let plugin_data = fs::read(&plugin_wasm_path)?;
-        let component =
-            wasmtime::component::Component::from_binary(self.engine.get_engine(), &plugin_data)?;
+        // Compilation is CPU-heavy, so keep it off the async threads
+        let engine = self.engine.clone();
+        let component = tokio::task::spawn_blocking(move || {
+            wasmtime::component::Component::from_binary(engine.get_engine(), &package.wasm)
+        })
+        .await??;
 
         // Get registered hooks
         let registered_hooks = manifest.plugin.hooks.clone();
 
-        // Get granted permissions (for now, include all required permissions)
-        // TODO: Implement proper permission granting based on user approval
-        let mut granted_permissions = std::collections::HashSet::new();
-
-        // Add required permissions from manifest (for plugins without stored permissions)
-        // If plugin has stored granted_permissions in database, use those instead
-        if let Some(stored_permissions) = &plugin_model.granted_permissions {
-            if let Ok(perms) = serde_json::from_value::<Vec<String>>(stored_permissions.clone()) {
-                granted_permissions.extend(perms);
-            } else {
-                // Fallback to manifest permissions if stored permissions are invalid
-                granted_permissions.extend(manifest.permissions.required.iter().cloned());
-            }
-        } else {
-            // No stored permissions, use manifest permissions
-            granted_permissions.extend(manifest.permissions.required.iter().cloned());
-        }
+        let granted_permissions = stored_permissions(plugin_model)
+            .unwrap_or_else(|| manifest.permissions.required.iter().cloned().collect());
 
         // Create LoadedPlugin
         let loaded_plugin = LoadedPlugin {
@@ -128,75 +97,7 @@ impl PluginRegistry {
             granted_permissions,
         };
 
-        // Cleanup temporary directory
-        let _ = fs::remove_dir_all(&extract_dir);
-
         Ok(loaded_plugin)
-    }
-
-    /// Load a plugin from WASM file
-    pub async fn load_plugin_async(
-        &self,
-        plugin_id: &str,
-        version: &str,
-        hooks: Vec<String>,
-    ) -> Result<LoadedPlugin, Box<dyn std::error::Error + Send + Sync>> {
-        // Load the plugin using the engine
-        let plugin_path = format!("plugins/{}/{}.rpk", &plugin_id, &version);
-
-        // 'rpk' is a zip format. We need to unzip it to '.cache/plugin_id-version', then use the `.wasm` file(s).
-        use std::fs;
-        use std::path::{Path, PathBuf};
-        use tokio::task;
-
-        let extract_dir = format!(".cache/{}/{}", plugin_id, version);
-
-        // Ensure the extract directory exists (create if not)
-        fs::create_dir_all(&extract_dir)?;
-
-        // Unzip the .rpk file to the extract directory
-        // Do the actual zip extraction in a blocking task
-        let plugin_path_cloned = plugin_path.clone();
-        let extract_dir_cloned = extract_dir.clone();
-        task::spawn_blocking(move || {
-            let file = fs::File::open(&plugin_path_cloned)?;
-            let mut archive = zip::ZipArchive::new(file)?;
-            for i in 0..archive.len() {
-                let mut file_in_zip = archive.by_index(i)?;
-                let out_path = Path::new(&extract_dir_cloned).join(file_in_zip.name());
-                if file_in_zip.name().ends_with('/') {
-                    fs::create_dir_all(&out_path)?;
-                } else {
-                    if let Some(p) = out_path.parent() {
-                        if !p.exists() {
-                            fs::create_dir_all(&p)?;
-                        }
-                    }
-                    let mut out_file = fs::File::create(&out_path)?;
-                    std::io::copy(&mut file_in_zip, &mut out_file)?;
-                }
-            }
-            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
-        })
-        .await??;
-
-        // Now locate the .wasm file inside the extracted directory
-        // Always use the file 'plugin.wasm' in the root of the extracted directory
-        let plugin_wasm_path = std::path::Path::new(&extract_dir).join("plugin.wasm");
-        if !plugin_wasm_path.exists() {
-            return Err(format!(
-                "plugin.wasm not found in root of extracted plugin for '{}'",
-                plugin_id
-            )
-            .into());
-        }
-
-        let plugin = self
-            .engine
-            .load_plugin_async(&plugin_id, &version, &plugin_wasm_path, hooks)
-            .await?;
-        self.register_plugin(&plugin).await?;
-        Ok(plugin)
     }
 
     /// Register a plugin with the registry
@@ -293,10 +194,27 @@ impl PluginRegistry {
         let plugins: tokio::sync::RwLockReadGuard<'_, HashMap<(String, String), LoadedPlugin>> =
             self.plugins.read().await;
 
+        let required = HookRegistry::get_hook_permission(hook_name);
+
         if let Some(plugin_with_version) = hook_to_plugins.get(hook_name) {
             plugin_with_version
                 .iter()
-                .filter_map(|plugin_with_version| plugins.get(plugin_with_version).cloned())
+                .filter_map(|plugin_with_version| plugins.get(plugin_with_version))
+                .filter(|plugin| {
+                    let allowed = required
+                        .as_ref()
+                        .is_none_or(|p| plugin.granted_permissions.contains(p));
+                    if !allowed {
+                        tracing::warn!(
+                            "Skipping plugin '{}' for hook '{}': permission {:?} not granted",
+                            plugin.plugin_id,
+                            hook_name,
+                            required
+                        );
+                    }
+                    allowed
+                })
+                .cloned()
                 .collect()
         } else {
             Vec::new()
@@ -464,11 +382,7 @@ impl PluginRegistry {
         use sea_orm::{ActiveModelTrait, Set};
 
         // Read the RPK archive and extract the plugin manifest
-        let mut cursor = std::io::Cursor::new(rpk_data.to_vec());
-        let package = self
-            .rpk_processor
-            .read_package_from_reader(&mut cursor)
-            .await?;
+        let package = crate::rpk::parse_rpk(rpk_data)?;
 
         // Extract plugin_id and version from the package manifest
         let plugin_id = package.manifest.package.id.clone();
@@ -546,13 +460,17 @@ impl PluginRegistry {
         plugin_id: &str,
     ) -> Result<std::collections::HashMap<String, bool>, Box<dyn std::error::Error + Send + Sync>>
     {
-        // For now, return all permissions as granted
-        // TODO: Implement proper permission tracking
-        let mut permissions = std::collections::HashMap::new();
-        permissions.insert("post:read".to_string(), true);
-        permissions.insert("post:write".to_string(), true);
-        permissions.insert("ai:chat".to_string(), true);
-        Ok(permissions)
+        let plugin = crate::entity::plugins::Entity::find()
+            .filter(crate::entity::plugins::Column::Name.eq(plugin_id))
+            .one(&*self.db)
+            .await?
+            .ok_or_else(|| format!("Plugin '{}' not found", plugin_id))?;
+
+        Ok(stored_permissions(&plugin)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|permission| (permission, true))
+            .collect())
     }
 
     /// Update plugin permissions
@@ -568,11 +486,13 @@ impl PluginRegistry {
             .await?
             .ok_or_else(|| format!("Plugin '{}' not found", plugin_id))?;
 
-        // Convert permissions map to list of granted permissions
-        let granted_permissions: Vec<String> = permissions
-            .iter()
-            .filter_map(|(perm, &granted)| if granted { Some(perm.clone()) } else { None })
-            .collect();
+        let manifest: crate::dto::plugin::PluginManifest = serde_json::from_value(
+            plugin
+                .manifest
+                .clone()
+                .ok_or_else(|| format!("Plugin '{}' has no manifest", plugin_id))?,
+        )?;
+        let granted_permissions = resolve_permissions(&manifest.permissions, permissions);
 
         // Update the plugin's granted_permissions field
         let mut plugin_model: crate::entity::plugins::ActiveModel = plugin.into();
@@ -582,10 +502,17 @@ impl PluginRegistry {
 
         plugin_model.update(&*self.db).await?;
 
+        // Apply to the running plugin too, so revoking takes effect immediately
+        for loaded in self.plugins.write().await.values_mut() {
+            if loaded.plugin_id == manifest.package.id {
+                loaded.granted_permissions = granted_permissions.clone();
+            }
+        }
+
         tracing::info!(
             "Updated permissions for plugin {}: {:?}",
             plugin_id,
-            permissions
+            granted_permissions
         );
         Ok(())
     }
@@ -623,9 +550,14 @@ impl PluginRegistry {
         Ok(new_permissions)
     }
 
-    fn new_state(&self, plugin: &LoadedPlugin) -> anyhow::Result<super::PluginHostState> {
+    fn new_state(
+        &self,
+        plugin: &LoadedPlugin,
+        hook: &str,
+    ) -> anyhow::Result<super::PluginHostState> {
         Ok(super::PluginHostState::new(
             plugin.plugin_id.clone(),
+            hook.to_string(),
             plugin.granted_permissions.clone(),
             self.db.clone(),
             &self,
@@ -636,13 +568,13 @@ impl PluginRegistry {
     pub async fn get_bindings(
         &self,
         plugin: &LoadedPlugin,
+        hook: &str,
     ) -> anyhow::Result<(wasmtime::Store<super::PluginHostState>, super::PluginWorld)> {
-        let engine = self.engine.get_engine();
         let linker = self.engine.get_linker();
-        let state = self.new_state(plugin)?;
+        let state = self.new_state(plugin, hook)?;
         let component = plugin.component.as_ref().unwrap();
-        let mut store = wasmtime::Store::new(engine, state);
-        let (bindings, _) =
+        let mut store = self.engine.new_store(state)?;
+        let bindings =
             super::PluginWorld::instantiate_async(&mut store, component, &linker).await?;
 
         Ok((store, bindings))
@@ -665,12 +597,17 @@ impl PluginRegistry {
 
         let mut modified_data = data.clone();
         for plugin in plugins {
-            let (store, bindings) = self.get_bindings(&plugin).await?;
-            modified_data = match bindings
-                .rustpress_plugin_event_handler()
-                .call_handle_filter(store, &modified_data)
+            let call = async {
+                let (store, bindings) = self.get_bindings(&plugin, hook_name).await?;
+                bindings
+                    .rustpress_plugin_event_handler()
+                    .call_handle_filter(store, &modified_data)
+                    .await
+            };
+            let result = tokio::time::timeout(CALL_TIMEOUT, call)
                 .await
-            {
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("timed out after {CALL_TIMEOUT:?}")));
+            modified_data = match result {
                 Ok(plugin_result) => match plugin_result {
                     Ok(plugin_result) => plugin_result,
                     Err(e) => {
@@ -726,12 +663,17 @@ impl PluginRegistry {
         }
 
         for plugin in plugins {
-            let (store, bindings) = self.get_bindings(&plugin).await?;
-            match bindings
-                .rustpress_plugin_event_handler()
-                .call_handle_action(store, data)
+            let call = async {
+                let (store, bindings) = self.get_bindings(&plugin, hook_name).await?;
+                bindings
+                    .rustpress_plugin_event_handler()
+                    .call_handle_action(store, data)
+                    .await
+            };
+            let result = tokio::time::timeout(CALL_TIMEOUT, call)
                 .await
-            {
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("timed out after {CALL_TIMEOUT:?}")));
+            match result {
                 Ok(_) => {
                     // Action hooks don't return data, just log success
                     tracing::debug!(
@@ -753,5 +695,28 @@ impl PluginRegistry {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_declared_permissions_can_be_granted() {
+        let declared = crate::dto::plugin::ManifestPermissions {
+            required: vec!["post:write".into()],
+            optional: vec!["ai:chat".into(), "ai:usage".into()],
+        };
+        let approved = HashMap::from([
+            ("post:write".to_string(), false),
+            ("ai:chat".to_string(), true),
+            ("ai:usage".to_string(), false),
+            ("user:write".to_string(), true),
+        ]);
+        assert_eq!(
+            resolve_permissions(&declared, &approved),
+            HashSet::from(["post:write".to_string(), "ai:chat".to_string()])
+        );
     }
 }

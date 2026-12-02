@@ -217,7 +217,7 @@ Only after explicit approval does the plugin become active with the new permissi
 
 ### Hook System
 
-> ⚠️ **Important**: Current version limitation - Hook registration does **NOT** enforce permission checks. Plugins only need to declare hooks in their manifest to receive events. This is a known limitation that will be addressed in future versions.
+> Hooks are permission-checked. A package that registers an unknown hook, or a hook whose permission it does not declare, is rejected on upload. Only `filter_post_published` and `action_ai_token_used` are currently fired by the host.
 
 Plugins can hook into system events using actions and filters:
 
@@ -241,7 +241,7 @@ RustPress implements a **Host-Side Truth** security model to prevent data leakag
 
 #### Hook Permission Requirements
 
-> ⚠️ **Note**: The permission requirements listed below are **planned for future implementation**. Currently, hooks are called based solely on manifest declarations without permission validation.
+> The host skips a plugin whose required permission is not granted, and revoking a permission takes effect immediately.
 
 Each hook is explicitly defined with its permission requirements:
 
@@ -249,40 +249,22 @@ Each hook is explicitly defined with its permission requirements:
 |------|-------------------|---------------|-------------|
 | `action_post_published` | `post:read` | High | Receives full post content |
 | `filter_post_published` | `post:write` | High | Can modify post data |
+| `action_ai_token_used` | `ai:usage` | Low | Receives AI token usage |
 | `action_user_created` | `user:read` | Medium | Receives user information |
 | `action_user_login` | `user:read` | Medium | Receives login events |
 | `filter_authenticate` | `user:write` | High | Can modify authentication |
 | `action_system_startup` | None | None | Pure notification, no data |
 | `action_system_shutdown` | None | None | Pure notification, no data |
 
-#### Security Validation Process (Future Implementation)
+#### Security Validation Process
 
-> **Current Status**: Security validation is not yet implemented. All declared hooks are registered and called regardless of permissions.
+1. **Upload**: The package is parsed in memory. Unsafe paths, oversized files, invalid IDs, unknown hooks and hooks without a declared permission are rejected.
+2. **Load**: The package must match the installed plugin's ID and version.
+3. **Runtime**: Permissions are checked before each hook call and in host functions that expose AI or categories.
 
-**Planned Implementation:**
-1. **Installation Time**: Plugin manifest is validated against hook registry
-2. **Load Time**: Only hooks with proper permissions are registered
-3. **Runtime**: Permission checks on every API call
+#### Resource Limits
 
-**Example Security Violation Prevention (Future Implementation):**
-
-> **Current Status**: The following malicious plugin would currently be allowed to register hooks without proper permissions.
-
-```toml
-# Malicious plugin tries to register hook without permission
-[package]
-id = "evil.plugin"
-
-# No post:read permission declared!
-permissions = []
-
-[optional_permissions]
-# Even if optional, not granted
-
-hooks = ["action_post_published"] # ⚠️ CURRENTLY ALLOWED (will be blocked in future)
-```
-
-**Future Result**: Installation will fail with `PluginSecurityViolation` error.
+Each hook call runs in a fresh instance with a 64 MiB memory limit, a CPU budget and a 120 second timeout. A plugin that exceeds them fails that call without affecting the server.
 
 #### Plugin API with Security
 
@@ -556,8 +538,8 @@ match host_api.ai_chat(messages) {
    ```bash
    # Create a .env file (optional, can also use environment variables directly)
    DATABASE_URL=postgres://postgres:password@localhost:5432/rustpress
-   JWT_SECRET=your-secret-key-change-in-production
-   ROOT_PASSWORD=changeme
+   JWT_SECRET=<output of: openssl rand -hex 32>
+   ROOT_PASSWORD=<at least 12 characters>
    STORAGE_DIR=uploads
    STORAGE_BASE_URL=http://localhost:3000/uploads
    RUST_LOG=info
@@ -570,8 +552,8 @@ match host_api.ai_chat(messages) {
    | Variable | Required | Default | Description |
    |----------|----------|---------|-------------|
    | `DATABASE_URL` | ✅ | `postgres://postgres:password@localhost:5432/rustpress` | PostgreSQL connection string |
-   | `JWT_SECRET` | ✅ | `your-secret-key-change-in-production` | JWT secret key for authentication tokens |
-   | `ROOT_PASSWORD` | ❌ | `changeme` | Root user password (auto-generated if not set) |
+   | `JWT_SECRET` | ✅ | - | JWT signing secret, at least 32 characters. Docker Compose requires it; otherwise a random one is used until restart |
+   | `ROOT_PASSWORD` | ❌ | - | Root password for first startup, at least 12 characters (generated and printed once if not set) |
    | `STORAGE_DIR` | ❌ | `uploads` | Directory for uploaded files |
    | `STORAGE_BASE_URL` | ❌ | `http://localhost:3000/uploads` | Base URL for accessing uploaded files |
    | `RUST_LOG` | ❌ | `info` | Log level (trace, debug, info, warn, error) |

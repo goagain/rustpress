@@ -3,4 +3,6 @@
 plugin_cache/
 *.rpk
 *.wasm
-.rpk_cache/
+.rpk_cache
+.env
+/

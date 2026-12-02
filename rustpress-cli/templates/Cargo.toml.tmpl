@@ -36,6 +36,7 @@ hooks = [
 [package.metadata.rustpress.permissions]
 # Required permissions - plugin cannot function without these
 required = [
+    "post:write",         # Receive and modify posts (filter_post_published)
     # "db:read",          # Database read access
     # "db:write",         # Database write access
 ]

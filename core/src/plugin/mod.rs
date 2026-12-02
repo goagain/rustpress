@@ -9,6 +9,7 @@ pub mod types;
 
 use std::sync::Arc;
 
+use wasmtime::{StoreLimits, StoreLimitsBuilder};
 use wasmtime_wasi::{ResourceTable, WasiCtx};
 
 use crate::{ai::AiService, plugin::registry::PluginRegistry};
@@ -16,10 +17,17 @@ use crate::{ai::AiService, plugin::registry::PluginRegistry};
 wasmtime::component::bindgen!({
     world: "plugin-world",
     path: "../wit",
-    async: true
+    imports: { default: async | trappable },
+    exports: { default: async },
 });
 
+/// Maximum size of a plugin's linear memory.
+const MAX_MEMORY_BYTES: usize = 64 * 1024 * 1024;
+
 pub struct PluginHostState {
+    limits: StoreLimits,
+    /// Hook this invocation is handling
+    hook: String,
     ctx: WasiCtx,
     table: ResourceTable,
     plugin_id: String,
@@ -33,6 +41,7 @@ impl PluginHostState {
     /// Create a new plugin host state
     pub fn new(
         plugin_id: String,
+        hook: String,
         granted_permissions: std::collections::HashSet<String>,
         db: Arc<sea_orm::DatabaseConnection>,
         plugin_registry: &PluginRegistry,
@@ -45,6 +54,8 @@ impl PluginHostState {
         let table = ResourceTable::new();
 
         Self {
+            limits: plugin_limits(),
+            hook,
             ctx,
             table,
             plugin_id,
@@ -61,27 +72,45 @@ impl PluginHostState {
 }
 
 impl wasmtime_wasi::WasiView for PluginHostState {
-    fn ctx(&mut self) -> &mut WasiCtx {
-        &mut self.ctx
-    }
-    fn table(&mut self) -> &mut ResourceTable {
-        &mut self.table
+    fn ctx(&mut self) -> wasmtime_wasi::WasiCtxView<'_> {
+        wasmtime_wasi::WasiCtxView {
+            ctx: &mut self.ctx,
+            table: &mut self.table,
+        }
     }
 }
 
-/// Validate plugin hooks against the hook registry
-fn validate_plugin_hooks(
+fn plugin_limits() -> StoreLimits {
+    StoreLimitsBuilder::new()
+        .memory_size(MAX_MEMORY_BYTES)
+        .memories(4)
+        .instances(64)
+        .tables(64)
+        .table_elements(100_000)
+        .build()
+}
+
+/// Check that every hook exists and that the manifest declares the permission
+/// it needs, so a plugin cannot receive data it never asked for.
+pub fn validate_plugin_hooks(
     manifest: &crate::dto::plugin::PluginManifest,
-) -> Result<Vec<String>, Box<dyn std::error::Error + Send + Sync>> {
-    use crate::plugin::hook_registry::HookRegistry;
-    let mut valid_hooks = Vec::new();
+) -> Result<(), hook_registry::HookValidationError> {
+    use hook_registry::{HookRegistry, HookValidationError};
 
-    for hook_name in &manifest.plugin.hooks {
-        if !HookRegistry::is_valid_hook(hook_name) {
-            return Err(format!("Unknown hook: {}", hook_name).into());
+    let declared = &manifest.permissions;
+    for hook in &manifest.plugin.hooks {
+        let def = HookRegistry::get_hook_def(hook)
+            .ok_or_else(|| HookValidationError::UnknownHook(hook.clone()))?;
+        if let Some(required) = def.required_perm
+            && !declared.required.iter().any(|p| p == required)
+            && !declared.optional.iter().any(|p| p == required)
+        {
+            return Err(HookValidationError::PluginSecurityViolation {
+                plugin_id: manifest.package.id.clone(),
+                hook: hook.clone(),
+                required: required.to_string(),
+            });
         }
-        valid_hooks.push(hook_name.clone());
     }
-
-    Ok(valid_hooks)
+    Ok(())
 }

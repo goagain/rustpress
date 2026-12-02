@@ -289,6 +289,12 @@ pub async fn install_plugin<
         StatusCode::BAD_REQUEST
     })?;
 
+    // Reject malformed or unsafe packages as a client error
+    crate::rpk::parse_rpk(&rpk_data).map_err(|e| {
+        tracing::warn!("Rejected plugin package: {}", e);
+        StatusCode::BAD_REQUEST
+    })?;
+
     // Install plugin using plugin registry
     let (_manifest, _update_analysis) = state
         .plugin_registry
@@ -438,6 +444,8 @@ fn get_permission_description(permission: &str) -> Option<String> {
         "post:read" => Some("Read access to blog posts and their content".to_string()),
         "post:write" => Some("Write/modify access to blog posts".to_string()),
         "post:list_category" => Some("List all categories and their post counts".to_string()),
+        "ai:usage" => Some("See which plugins use AI and how many tokens".to_string()),
+        "ai:list_models" => Some("List available AI models".to_string()),
         "ai:chat" => Some("Access to AI chat completion APIs".to_string()),
         _ => None,
     }
@@ -539,11 +547,10 @@ pub async fn review_plugin_permissions<
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
 
-    // Update plugin status to enabled and set granted permissions
+    // Update plugin status to enabled (permissions were stored above)
     let mut plugin_model: plugins::ActiveModel = plugin.into();
     plugin_model.status = Set("enabled".to_string());
     plugin_model.enabled = Set(true);
-    plugin_model.granted_permissions = Set(Some(serde_json::json!(payload.approved_permissions)));
     plugin_model
         .update(&*db)
         .await

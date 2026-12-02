@@ -5,7 +5,6 @@ use tracing::*;
 use crate::plugin::host::logger::LogLevel;
 use crate::plugin::rustpress::plugin::logger::*;
 
-#[async_trait::async_trait]
 impl Host for super::super::PluginHostState {
     async fn log(&mut self, level: LogLevel, msg: String) -> Result<(), wasmtime::Error> {
         match level {

@@ -2,6 +2,34 @@ use chrono::{Duration, Utc};
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 use std::env;
+use std::sync::OnceLock;
+
+const MIN_SECRET_LEN: usize = 32;
+
+/// Secrets that have appeared in this repository's docs or source code.
+const KNOWN_SECRETS: &[&str] = &["your-secret-key-change-in-production", "your-secret-key"];
+
+static SECRET: OnceLock<String> = OnceLock::new();
+
+fn random_secret() -> String {
+    format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    )
+}
+
+fn validate_secret(secret: &str) -> Result<(), String> {
+    if KNOWN_SECRETS.contains(&secret) {
+        return Err("JWT_SECRET is a publicly known example value".to_string());
+    }
+    if secret.len() < MIN_SECRET_LEN {
+        return Err(format!(
+            "JWT_SECRET must be at least {MIN_SECRET_LEN} characters"
+        ));
+    }
+    Ok(())
+}
 
 /// JWT Claims
 #[derive(Debug, Serialize, Deserialize)]
@@ -38,10 +66,28 @@ impl Claims {
 pub struct JwtUtil;
 
 impl JwtUtil {
-    /// Get JWT secret key
-    fn get_secret() -> String {
-        env::var("JWT_SECRET")
-            .unwrap_or_else(|_| "your-secret-key-change-in-production".to_string())
+    /// Load and validate the signing secret. Call once at startup so that a
+    /// weak secret stops the server instead of allowing forged tokens.
+    pub fn init_secret() -> Result<(), String> {
+        let secret = match env::var("JWT_SECRET") {
+            Ok(secret) if !secret.is_empty() => {
+                validate_secret(&secret)
+                    .map_err(|e| format!("{e}. Generate one with: openssl rand -hex 32"))?;
+                secret
+            }
+            _ => {
+                tracing::warn!(
+                    "JWT_SECRET is not set; using a random secret. Sessions will end on restart."
+                );
+                random_secret()
+            }
+        };
+        let _ = SECRET.set(secret);
+        Ok(())
+    }
+
+    fn get_secret() -> &'static str {
+        SECRET.get_or_init(random_secret)
     }
 
     /// Generate Access Token
@@ -50,7 +96,7 @@ impl JwtUtil {
         encode(
             &Header::default(),
             &claims,
-            &EncodingKey::from_secret(Self::get_secret().as_ref()),
+            &EncodingKey::from_secret(Self::get_secret().as_bytes()),
         )
     }
 
@@ -60,7 +106,7 @@ impl JwtUtil {
         encode(
             &Header::default(),
             &claims,
-            &EncodingKey::from_secret(Self::get_secret().as_ref()),
+            &EncodingKey::from_secret(Self::get_secret().as_bytes()),
         )
     }
 
@@ -68,7 +114,7 @@ impl JwtUtil {
     pub fn verify_token(token: &str) -> Result<Claims, jsonwebtoken::errors::Error> {
         let token_data = decode::<Claims>(
             token,
-            &DecodingKey::from_secret(Self::get_secret().as_ref()),
+            &DecodingKey::from_secret(Self::get_secret().as_bytes()),
             &Validation::default(),
         )?;
         Ok(token_data.claims)
@@ -84,3 +130,30 @@ impl JwtUtil {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_known_and_short_secrets() {
+        assert!(validate_secret("your-secret-key-change-in-production").is_err());
+        assert!(validate_secret("short").is_err());
+        assert!(validate_secret(&random_secret()).is_ok());
+    }
+
+    #[test]
+    fn rejects_token_signed_with_old_default_secret() {
+        let claims = Claims::new(1, "root".into(), "Root".into(), "access".into());
+        let forged = encode(
+            &Header::default(),
+            &claims,
+            &EncodingKey::from_secret(b"your-secret-key-change-in-production"),
+        )
+        .unwrap();
+        assert!(JwtUtil::verify_token(&forged).is_err());
+
+        let valid = JwtUtil::generate_access_token(1, "root".into(), "Root".into()).unwrap();
+        assert!(JwtUtil::verify_token(&valid).is_ok());
+    }
+}

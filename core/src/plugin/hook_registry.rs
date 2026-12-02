@@ -25,9 +25,9 @@ impl HookRegistry {
         // === Content-Related Hooks ===
         // These hooks carry sensitive post content data
         map.insert(
-            "post_published_filter".into(),
+            "filter_post_published".into(),
             HookDef {
-                name: "post_published_filter",
+                name: "filter_post_published",
                 required_perm: Some("post:write"), // Must be able to read posts to receive content
                 description: "Triggered after a post is published (receives full post content)",
             },
@@ -39,6 +39,16 @@ impl HookRegistry {
                 name: "list_categories",
                 required_perm: Some("post:list_category"), // Must be able to list categories
                 description: "Allows listing of all categories with their post counts",
+            },
+        );
+
+        // === AI Hooks ===
+        map.insert(
+            "action_ai_token_used".into(),
+            HookDef {
+                name: "action_ai_token_used",
+                required_perm: Some("ai:usage"),
+                description: "Triggered after any plugin uses AI (receives token usage)",
             },
         );
 

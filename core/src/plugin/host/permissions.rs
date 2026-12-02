@@ -3,7 +3,6 @@
 
 use crate::plugin::rustpress::plugin::permissions::*;
 
-#[async_trait::async_trait]
 impl Host for super::super::PluginHostState {
     async fn list_permissions(&mut self) -> anyhow::Result<Vec<String>> {
         Ok(self.granted_permissions.iter().cloned().collect())

@@ -31,9 +31,8 @@ zip = "0.6"
 base64 = "0.21"
 thiserror = "1.0"
 reqwest = { version = "0.13.1", default-features = false, features = ["json", "native-tls", "http2"] }
-wasmtime = { version = "20.0", features = ["component-model"] }
-wasmtime-wasi = "20.0"
-wasi-common = "20.0"
+wasmtime = { version = "36", features = ["component-model"] }
+wasmtime-wasi = "36"
 tempfile = "3.8"
 futures = "0.3"
 wit-bindgen = "0.50.0"

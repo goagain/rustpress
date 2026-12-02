@@ -149,7 +149,12 @@ pub fn create_router<
         .route("/admin/*path", get(serve_admin_spa))
         // Serve uploaded files
         // GET /uploads/* - Serve uploaded files
-        .nest_service("/uploads", ServeDir::new("uploads"))
+        .nest_service(
+            "/uploads",
+            tower::ServiceBuilder::new()
+                .layer(middleware::from_fn(upload_security_headers))
+                .service(ServeDir::new("uploads")),
+        )
         // Swagger UI
         .merge(SwaggerUi::new("/swagger-ui").url("/api-doc/openapi.json", ApiDoc::openapi()))
         // Serve main frontend static files (only assets directory)

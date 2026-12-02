@@ -2,7 +2,8 @@
 
 use crate::plugin::rustpress::plugin::metrics::*;
 
-#[async_trait::async_trait]
+const MAX_HISTOGRAM_SAMPLES: u64 = 10_000;
+
 impl Host for super::super::PluginHostState {
     /// Emit a metric with the plugin ID as prefix
     /// The full metric name will be: "plugin_{plugin_id}_{name}"
@@ -17,6 +18,33 @@ impl Host for super::super::PluginHostState {
         // Clean the plugin ID to be valid for Prometheus metric names
         let clean_plugin_id = self.plugin_id.replace(".", "_").replace("-", "_");
         let full_name = format!("plugin_{}_{}", clean_plugin_id, name);
+
+        // Host code is not covered by the plugin's CPU limit, so check inputs here
+        let valid_name = |s: &str| {
+            !s.is_empty()
+                && s.len() <= 128
+                && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && !s.starts_with(|c: char| c.is_ascii_digit())
+        };
+        let mut seen = std::collections::HashSet::new();
+        let valid_labels =
+            labels.len() <= 16 && labels.iter().all(|(k, _)| valid_name(k) && seen.insert(k));
+        let valid_value = match &value {
+            MetricValue::Histogram(h) => {
+                h.sample_count <= MAX_HISTOGRAM_SAMPLES
+                    && h.buckets.len() <= 100
+                    && h.buckets.windows(2).all(|w| w[0].le < w[1].le)
+            }
+            _ => true,
+        };
+        if !valid_name(&full_name) || !valid_labels || !valid_value {
+            tracing::warn!(
+                "Plugin {} emitted an invalid metric {:?}",
+                self.plugin_id,
+                name
+            );
+            return Ok(());
+        }
 
         // Convert labels to a more usable format
         // Clean label values to be valid for Prometheus
