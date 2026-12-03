@@ -29,7 +29,7 @@ We are currently implementing the fundamental CMS features:
   - Flexible storage backend (currently local filesystem, extensible to S3)
 
 - **Admin Panel**
-  - Settings management (external registration, maintenance mode)
+  - Settings management
   - User management (view, ban/unban, reset password)
   - Post management (view all posts, delete any post)
   - Plugin management (enable/disable, reserved for future plugin system)

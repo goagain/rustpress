@@ -4,8 +4,8 @@
 //! tokens only if they are wrapped in [`require_scope`]; all others need a login.
 
 use crate::api::error::ApiError;
-use crate::auth::middleware::{CurrentUser, bearer_token, login_user, parse_role};
-use crate::entity::{api_tokens, users};
+use crate::auth::middleware::{CurrentUser, bearer_token, find_active_user, login_user};
+use crate::entity::api_tokens;
 use axum::{
     extract::{Request, State},
     http::StatusCode,
@@ -129,8 +129,7 @@ pub async fn issue(
     Ok(token)
 }
 
-/// Find the user of a token. The role is read from the database, so changes to
-/// the user apply to existing tokens. Also returns the scopes.
+/// Find the user and the scopes of a token
 pub async fn authenticate(
     db: &DatabaseConnection,
     token: &str,
@@ -144,11 +143,7 @@ pub async fn authenticate(
     else {
         return Ok(None);
     };
-    let Some(user) = users::Entity::find_by_id(token.user_id)
-        .one(db)
-        .await?
-        .filter(|u| u.banned_at.is_none() && u.deleted_at.is_none())
-    else {
+    let Some(user) = find_active_user(db, token.user_id).await? else {
         return Ok(None);
     };
 
@@ -164,11 +159,6 @@ pub async fn authenticate(
         .exec(db)
         .await?;
 
-    let user = CurrentUser {
-        id: user.id,
-        role: parse_role(&user.role),
-        username: user.username,
-    };
     Ok(Some((user, token.scopes)))
 }
 
@@ -198,7 +188,10 @@ pub async fn require_scope(
         }
         user
     } else {
-        login_user(&token).ok_or_else(unauthorized)?
+        login_user(&db, &token)
+            .await
+            .map_err(ApiError::internal)?
+            .ok_or_else(unauthorized)?
     };
     request.extensions_mut().insert(Arc::new(user));
     Ok(next.run(request).await)

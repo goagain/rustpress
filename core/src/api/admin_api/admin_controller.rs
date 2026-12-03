@@ -117,32 +117,6 @@ pub async fn get_settings_tabs<
                     input_type: "number".to_string(),
                     options: vec![],
                 },
-                SettingItem {
-                    key: "external_registration".to_string(),
-                    label: "Allow External Registration".to_string(),
-                    description: Some("Allow users to register accounts".to_string()),
-                    value: serde_json::Value::Bool(
-                        settings_map
-                            .get("external_registration")
-                            .map(|s| s == "true")
-                            .unwrap_or(false),
-                    ),
-                    input_type: "checkbox".to_string(),
-                    options: vec![],
-                },
-                SettingItem {
-                    key: "maintenance_mode".to_string(),
-                    label: "Maintenance Mode".to_string(),
-                    description: Some("Put the site in maintenance mode".to_string()),
-                    value: serde_json::Value::Bool(
-                        settings_map
-                            .get("maintenance_mode")
-                            .map(|s| s == "true")
-                            .unwrap_or(false),
-                    ),
-                    input_type: "checkbox".to_string(),
-                    options: vec![],
-                },
             ],
         },
         appearance_tab(&state.themes, &settings_map),

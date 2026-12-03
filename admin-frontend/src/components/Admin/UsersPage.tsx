@@ -140,7 +140,7 @@ export function UsersPage() {
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium space-x-2">
                     <button
-                      onClick={() => handleBanUser(userData.user.id, userData.is_banned)}
+                      onClick={() => handleBanUser(userData.user.id, !userData.is_banned)}
                       className={`px-3 py-1 rounded text-xs ${
                         userData.is_banned
                           ? 'bg-green-100 text-green-800 hover:bg-green-200'

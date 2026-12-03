@@ -1,3 +1,4 @@
+use crate::auth::middleware::parse_role;
 use crate::dto::{AdminUserListResponse, AdminBanUserRequest, AdminResetPasswordRequest, AdminResetPasswordResponse, UserResponse};
 use crate::repository::{PostRepository, UserRepository};
 use axum::{
@@ -76,12 +77,15 @@ pub async fn ban_user<PR: PostRepository, UR: UserRepository, SB: crate::storage
 
     let db = get_db_connection(&state);
 
-    let mut user: crate::entity::users::ActiveModel = crate::entity::users::Entity::find_by_id(id)
+    let user = crate::entity::users::Entity::find_by_id(id)
         .one(&*db)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .ok_or(StatusCode::NOT_FOUND)?
-        .into();
+        .ok_or(StatusCode::NOT_FOUND)?;
+    if !current_user.can_manage(&parse_role(&user.role)) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let mut user: crate::entity::users::ActiveModel = user.into();
 
     if payload.banned {
         user.banned_at = Set(Some(chrono::Utc::now().into()));
@@ -114,17 +118,20 @@ pub async fn ban_user<PR: PostRepository, UR: UserRepository, SB: crate::storage
 pub async fn reset_user_password<PR: PostRepository, UR: UserRepository, SB: crate::storage::StorageBackend>(
     Path(id): Path<i64>,
     State(state): State<Arc<crate::api::post_controller::ExtendedAppState<PR, UR, SB>>>,
-    Extension(_current_user): Extension<Arc<crate::auth::middleware::CurrentUser>>,
+    Extension(current_user): Extension<Arc<crate::auth::middleware::CurrentUser>>,
     axum::Json(payload): axum::Json<AdminResetPasswordRequest>,
 ) -> Result<Json<AdminResetPasswordResponse>, StatusCode> {
     let db = get_db_connection(&state);
 
-    let mut user: crate::entity::users::ActiveModel = crate::entity::users::Entity::find_by_id(id)
+    let user = crate::entity::users::Entity::find_by_id(id)
         .one(&*db)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .ok_or(StatusCode::NOT_FOUND)?
-        .into();
+        .ok_or(StatusCode::NOT_FOUND)?;
+    if !current_user.can_manage(&parse_role(&user.role)) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let mut user: crate::entity::users::ActiveModel = user.into();
 
     // Hash new password
     let password_hash = bcrypt::hash(&payload.new_password, bcrypt::DEFAULT_COST)

@@ -479,6 +479,26 @@ fn delete_post_doc(_id: String) {}
 
 // Version management endpoints
 
+/// Get an entry for its author or an administrator
+async fn editable_post<PR: PostRepository, UR: UserRepository, SB: crate::storage::StorageBackend>(
+    state: &ExtendedAppState<PR, UR, SB>,
+    user: &crate::auth::middleware::CurrentUser,
+    id: &str,
+) -> Result<Post, StatusCode> {
+    let id: i64 = id.parse().map_err(|_| StatusCode::BAD_REQUEST)?;
+    let post = state
+        .app_state
+        .post_repository
+        .find_by_id(&id)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    if !user.is_author_or_admin(post.author_id) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    Ok(post)
+}
+
 /// Get all versions of a post
 #[utoipa::path(
     get,
@@ -500,11 +520,9 @@ pub async fn get_post_versions<
 >(
     Path(id): Path<String>,
     State(state): State<Arc<ExtendedAppState<PR, UR, SB>>>,
+    Extension(current_user): Extension<Arc<crate::auth::middleware::CurrentUser>>,
 ) -> Result<Json<Vec<PostVersionResponse>>, StatusCode> {
-    let id_num: i64 = match id.parse() {
-        Ok(num) => num,
-        Err(_) => return Err(StatusCode::BAD_REQUEST),
-    };
+    let id_num = editable_post(&state, &current_user, &id).await?.id;
 
     match state.app_state.post_repository.get_versions(&id_num).await {
         Ok(versions) => Ok(Json(
@@ -540,7 +558,9 @@ pub async fn get_post_version<
 >(
     Path((post_id, version_id)): Path<(String, String)>,
     State(state): State<Arc<ExtendedAppState<PR, UR, SB>>>,
+    Extension(current_user): Extension<Arc<crate::auth::middleware::CurrentUser>>,
 ) -> Result<Json<PostVersionResponse>, StatusCode> {
+    let post = editable_post(&state, &current_user, &post_id).await?;
     let version_id_num: i64 = match version_id.parse() {
         Ok(num) => num,
         Err(_) => return Err(StatusCode::BAD_REQUEST),
@@ -552,8 +572,10 @@ pub async fn get_post_version<
         .get_version(&version_id_num)
         .await
     {
-        Ok(Some(version)) => Ok(Json(PostVersionResponse::from(version))),
-        Ok(None) => Err(StatusCode::NOT_FOUND),
+        Ok(Some(version)) if version.post_id == post.id => {
+            Ok(Json(PostVersionResponse::from(version)))
+        }
+        Ok(_) => Err(StatusCode::NOT_FOUND),
         Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
     }
 }
@@ -583,31 +605,11 @@ pub async fn restore_post_from_version<
     State(state): State<Arc<ExtendedAppState<PR, UR, SB>>>,
     Extension(current_user): Extension<Arc<crate::auth::middleware::CurrentUser>>,
 ) -> Result<Json<PostResponse>, StatusCode> {
-    let post_id_num: i64 = match post_id.parse() {
-        Ok(num) => num,
-        Err(_) => return Err(StatusCode::BAD_REQUEST),
-    };
+    let post_id_num = editable_post(&state, &current_user, &post_id).await?.id;
     let version_id_num: i64 = match version_id.parse() {
         Ok(num) => num,
         Err(_) => return Err(StatusCode::BAD_REQUEST),
     };
-
-    // Get post to check ownership
-    let post = match state
-        .app_state
-        .post_repository
-        .find_by_id(&post_id_num)
-        .await
-    {
-        Ok(Some(p)) => p,
-        Ok(None) => return Err(StatusCode::NOT_FOUND),
-        Err(_) => return Err(StatusCode::INTERNAL_SERVER_ERROR),
-    };
-
-    // Check if user is author or admin
-    if !current_user.is_author_or_admin(post.author_id) {
-        return Err(StatusCode::FORBIDDEN);
-    }
 
     match state
         .app_state

@@ -36,7 +36,9 @@ pub fn create_admin_router<
     PR: PostRepository + 'static,
     UR: UserRepository + 'static,
     SB: StorageBackend + 'static,
->() -> Router<Arc<ExtendedAppState<PR, UR, SB>>> {
+>(
+    db: Arc<sea_orm::DatabaseConnection>,
+) -> Router<Arc<ExtendedAppState<PR, UR, SB>>> {
     use crate::auth::middleware::{admin_middleware, auth_middleware};
 
     Router::new()
@@ -154,5 +156,5 @@ pub fn create_admin_router<
         // Apply both auth_middleware and admin_middleware to all admin routes
         // Order matters: auth_middleware must run first, then admin_middleware
         .layer(middleware::from_fn(admin_middleware))
-        .layer(middleware::from_fn(auth_middleware))
+        .layer(middleware::from_fn_with_state(db, auth_middleware))
 }

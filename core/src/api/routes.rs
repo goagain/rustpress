@@ -10,7 +10,7 @@ use crate::api::post_controller::{ApiDoc, *};
 use crate::api::upload_controller::*;
 use crate::api::user_controller::*;
 use crate::auth::api_token::{Scope, require_scope};
-use crate::auth::middleware::auth_middleware;
+use crate::auth::middleware::{admin_middleware, auth_middleware};
 use crate::repository::{PostRepository, UserRepository};
 use crate::storage::StorageBackend;
 #[allow(unused_imports)] // post, put, delete, patch are used via method chaining
@@ -142,11 +142,14 @@ pub fn create_router<
                 .put(update_user::<PR, UR, SB>)
                 .delete(delete_user::<PR, UR, SB>),
         )
-        .layer(middleware::from_fn(auth_middleware));
+        .layer(middleware::from_fn_with_state(
+            state.db.clone(),
+            auth_middleware,
+        ));
 
     // Admin API router (all routes under /api/admin/*)
     // Create admin router with nested routes and middleware
-    let admin_router = admin_api::create_admin_router::<PR, UR, SB>();
+    let admin_router = admin_api::create_admin_router::<PR, UR, SB>(state.db.clone());
 
     // Metrics endpoint with Basic Auth (for Prometheus scraping)
     let metrics_router = Router::new().route(
@@ -167,11 +170,10 @@ pub fn create_router<
         } else {
             // If no Basic Auth config, fall back to JWT auth
             metrics_router
-                .layer(axum::middleware::from_fn(
-                    crate::auth::middleware::admin_middleware,
-                ))
-                .layer(axum::middleware::from_fn(
-                    crate::auth::middleware::auth_middleware,
+                .layer(middleware::from_fn(admin_middleware))
+                .layer(middleware::from_fn_with_state(
+                    state.db.clone(),
+                    auth_middleware,
                 ))
         };
 

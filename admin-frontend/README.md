@@ -4,7 +4,7 @@ This is the standalone admin panel frontend application for the RustPress blog s
 
 ## Features
 
-- **Settings Management**: Control external user registration and maintenance mode
+- **Settings Management**: Site title, address, appearance and AI keys
 - **User Management**: View user list, ban/unban users, reset user passwords
 - **Post Management**: View all posts, delete posts
 - **Plugin Management**: View plugin list, enable/disable plugins (reserved for future functionality)
