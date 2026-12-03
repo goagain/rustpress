@@ -51,6 +51,11 @@ export function AuthorizePage() {
             <h1 className="text-xl font-semibold text-gray-900 break-words">
               Give {info.app} access to this site?
             </h1>
+            {info.publisher && (
+              <p className="mt-2 text-sm text-gray-600 break-words">
+                This app is described by <strong>{info.publisher}</strong>.
+              </p>
+            )}
             <p className="mt-4 text-sm text-gray-700">It will be able to:</p>
             <ul className="mt-2 list-disc pl-5 space-y-1 text-gray-900">
               {info.scopes.map((scope) => (
@@ -62,8 +67,15 @@ export function AuthorizePage() {
               under Settings, API access.
             </p>
             <p className="mt-2 text-sm text-gray-600 break-words">
-              You will continue at <strong>{info.destination}</strong>.
+              You will continue at <strong>{info.destination}</strong>
+              {info.local && ', a program on this computer'}.
             </p>
+            {info.local && info.publisher && (
+              <p className="mt-2 p-3 bg-yellow-50 border border-yellow-200 rounded text-sm text-yellow-900">
+                Only continue if you just started this connection yourself. Another program on this
+                computer could use the same name.
+              </p>
+            )}
             <div className="mt-6 flex gap-3">
               <button
                 onClick={() => decide(true)}

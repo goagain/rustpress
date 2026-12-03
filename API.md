@@ -75,4 +75,29 @@ Apps that other people use should not ask for a token. They can use OAuth 2.0 wi
      -d code_verifier=<verifier>
    ```
 
+Instead of being registered, an app can publish a [client ID metadata document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/) and use its HTTPS address as the client ID. The approval page shows which site the document comes from. The endpoints are described at `/.well-known/oauth-authorization-server`.
+
 The answer contains an `access_token` that is valid for 90 days. There are no refresh tokens: when it expires, the app asks again. To disconnect, the app sends the token to `/oauth/revoke` as the form field `token`.
+
+## Connect an AI assistant with MCP
+
+Every site is also a [Model Context Protocol](https://modelcontextprotocol.io) server at `/mcp`. Set **Site URL** under Admin > Settings first, because assistants compare it with the address they connect to.
+
+In Claude, add `https://example.com/mcp` as a custom connector. In Claude Code:
+
+```bash
+claude mcp add --transport http my-site https://example.com/mcp
+```
+
+The assistant opens your site, where you sign in and approve the access. Assistants that cannot do this can send an access token in the `Authorization` header.
+
+| Tool | Purpose |
+|---|---|
+| `list_content_types` | Content types and their fields |
+| `list_entries`, `get_entry` | Find and read published entries |
+| `create_entry` | Publish an entry. It is public immediately |
+| `update_entry` | Change an entry. The old version is kept in its history |
+| `save_draft` | Save a draft to review in the editor. An existing draft is only overwritten if the assistant asks for it explicitly |
+| `delete_entry` | Delete an entry. Needs `posts:delete`, which is requested separately |
+
+Images cannot be uploaded with MCP. Entries can use images that are already online.

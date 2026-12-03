@@ -122,7 +122,7 @@ The React app in `frontend` is only for writing: sign in at `/write`. Set **Site
 
 ## 🔑 Publishing with the API
 
-Scripts and other apps can publish entries with a token that has only the permissions you choose. Create tokens and connect apps with OAuth under **Admin > Settings > API access**. See [API.md](API.md).
+Scripts and other apps can publish entries with a token that has only the permissions you choose. Create tokens and connect apps with OAuth under **Admin > Settings > API access**. AI assistants can manage the content through the built-in MCP server at `/mcp`. See [API.md](API.md).
 
 ## 🔌 Plugin System
 

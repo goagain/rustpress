@@ -1,6 +1,10 @@
 use crate::api::admin_api;
 use crate::api::content_type_controller::get_content_types;
-use crate::api::oauth_controller::{authorize_page, exchange_code, revoke_token};
+use crate::api::mcp_controller::mcp;
+use crate::api::oauth_controller::{
+    authorization_server_metadata, authorize_page, exchange_code, protected_resource_metadata,
+    revoke_token,
+};
 use crate::api::page_controller::*;
 use crate::api::post_controller::{ApiDoc, *};
 use crate::api::upload_controller::*;
@@ -59,7 +63,21 @@ pub fn create_router<
         // POST /oauth/revoke    - Delete a token
         .route("/oauth/authorize", get(authorize_page))
         .route("/oauth/token", post(exchange_code::<PR, UR, SB>))
-        .route("/oauth/revoke", post(revoke_token::<PR, UR, SB>));
+        .route("/oauth/revoke", post(revoke_token::<PR, UR, SB>))
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(authorization_server_metadata::<PR, UR, SB>),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource",
+            get(protected_resource_metadata::<PR, UR, SB>),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource/mcp",
+            get(protected_resource_metadata::<PR, UR, SB>),
+        )
+        // MCP server for AI assistants, which checks the token itself
+        .route("/mcp", post(mcp::<PR, UR, SB>));
 
     // Routes that also accept API tokens with the given scope
     let scope =

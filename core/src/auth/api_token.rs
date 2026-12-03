@@ -130,8 +130,8 @@ pub async fn issue(
 }
 
 /// Find the user of a token. The role is read from the database, so changes to
-/// the user apply to existing tokens.
-async fn authenticate(
+/// the user apply to existing tokens. Also returns the scopes.
+pub async fn authenticate(
     db: &DatabaseConnection,
     token: &str,
 ) -> Result<Option<(CurrentUser, String)>, DbErr> {
