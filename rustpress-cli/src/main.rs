@@ -2,11 +2,10 @@ use clap::{Parser, Subcommand};
 use colored::Colorize;
 use std::env;
 
-mod cli;
 mod commands;
 
 #[derive(Parser)]
-#[command(name = "rustpress-cli")]
+#[command(name = "cargo-rustpress")]
 #[command(about = "CLI tool for Rustpress CMS")]
 #[command(version)]
 struct Cli {
@@ -24,7 +23,8 @@ enum Commands {
 
 fn main() {
     if let Err(e) = run() {
-        eprintln!("{} {}", "Error:".red().bold(), e);
+        // The alternate format includes the causes
+        eprintln!("{} {:#}", "Error:".red().bold(), e);
         std::process::exit(1);
     }
 }

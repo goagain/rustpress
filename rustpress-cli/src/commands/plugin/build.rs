@@ -1,8 +1,8 @@
 use anyhow::{Context, Result};
 use colored::*;
 use std::fs;
-use std::path::Path;
-use std::process::Command;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 pub fn build_plugin(release: &bool, output_dir: &Path) -> Result<String> {
     println!("{}", "Building Rustpress plugin...".cyan().bold());
@@ -12,13 +12,17 @@ pub fn build_plugin(release: &bool, output_dir: &Path) -> Result<String> {
         anyhow::bail!("Not in a plugin directory. Make sure you're in a directory with Cargo.toml");
     }
 
-    // Read plugin name from Cargo.toml
-    let plugin_name = get_plugin_name()?;
+    // Check the metadata first, so that mistakes show up before the long build
+    let cargo_toml =
+        fs::read_to_string("Cargo.toml").with_context(|| "Failed to read Cargo.toml")?;
+    let (plugin_name, manifest) = generate_manifest(&cargo_toml, &api_version(Path::new("wit"))?)?;
 
     // Build the plugin for wasm32-wasip2 target
     let mut cargo_cmd = Command::new("cargo");
     cargo_cmd.arg("build");
     cargo_cmd.arg("--target").arg("wasm32-wasip2");
+    // Cargo reports the files it built on stdout, and still shows errors on stderr
+    cargo_cmd.arg("--message-format=json-render-diagnostics");
 
     if *release {
         cargo_cmd.arg("--release");
@@ -27,22 +31,22 @@ pub fn build_plugin(release: &bool, output_dir: &Path) -> Result<String> {
         println!("  Building in debug mode...");
     }
 
-    let status = cargo_cmd
-        .status()
+    let output = cargo_cmd
+        .stderr(Stdio::inherit())
+        .output()
         .with_context(|| "Failed to run cargo build")?;
 
-    if !status.success() {
+    if !output.status.success() {
         anyhow::bail!("Cargo build failed");
     }
 
-    // Find the built wasm file by name; the directory can contain old builds
-    let profile = if *release { "release" } else { "debug" };
-    let wasm_file = Path::new("target/wasm32-wasip2")
-        .join(profile)
-        .join(format!("{}.wasm", plugin_name.replace('-', "_")));
-    if !wasm_file.exists() {
-        anyhow::bail!("{} was not created", wasm_file.display());
-    }
+    let wasm_file = find_wasm(
+        &String::from_utf8_lossy(&output.stdout),
+        &fs::canonicalize("Cargo.toml")?,
+    )
+    .with_context(|| {
+        "Cargo did not build a .wasm file. Cargo.toml needs crate-type = [\"cdylib\"] under [lib]"
+    })?;
     println!("  Found plugin binary: {}", wasm_file.display());
 
     // Copy to plugin.wasm in output directory
@@ -60,8 +64,13 @@ pub fn build_plugin(release: &bool, output_dir: &Path) -> Result<String> {
         plugin_wasm_path.display()
     );
 
-    // Generate manifest.toml from Cargo.toml
-    generate_manifest(output_dir)?;
+    let manifest_path = output_dir.join("manifest.toml");
+    fs::write(&manifest_path, manifest)
+        .with_context(|| format!("Failed to write {}", manifest_path.display()))?;
+    println!(
+        "  📋 Generated manifest.toml at {}",
+        manifest_path.display()
+    );
 
     println!("{}", "✅ Plugin built successfully!".green().bold());
     println!("  📦 Binary: plugin.wasm");
@@ -70,27 +79,28 @@ pub fn build_plugin(release: &bool, output_dir: &Path) -> Result<String> {
     Ok(plugin_name)
 }
 
-fn get_plugin_name() -> Result<String> {
-    // Read Cargo.toml
-    let cargo_toml_content =
-        fs::read_to_string("Cargo.toml").with_context(|| "Failed to read Cargo.toml")?;
-
-    // Parse Cargo.toml
-    let cargo_toml: toml::Value =
-        toml::from_str(&cargo_toml_content).with_context(|| "Failed to parse Cargo.toml")?;
-
-    // Extract package name
-    let package = cargo_toml
-        .get("package")
-        .and_then(|p| p.as_table())
-        .with_context(|| "No [package] section found in Cargo.toml")?;
-
-    let name = package
-        .get("name")
-        .and_then(|n| n.as_str())
-        .with_context(|| "No name field in [package] section")?;
-
-    Ok(name.to_string())
+/// Find the .wasm file of the package at `manifest_path` in Cargo's JSON messages.
+/// The target directory is configurable and can contain old builds, so its
+/// location is never guessed.
+fn find_wasm(messages: &str, manifest_path: &Path) -> Option<PathBuf> {
+    messages
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|message| {
+            message["reason"] == "compiler-artifact"
+                && message["manifest_path"]
+                    .as_str()
+                    .and_then(|path| fs::canonicalize(path).ok())
+                    .is_some_and(|path| path == manifest_path)
+        })
+        .find_map(|message| {
+            message["filenames"]
+                .as_array()?
+                .iter()
+                .filter_map(|file| file.as_str())
+                .find(|file| file.ends_with(".wasm"))
+                .map(PathBuf::from)
+        })
 }
 
 /// Version of the plugin API in the plugin's `wit` directory, such as "1.0".
@@ -116,14 +126,10 @@ fn parse_api_version(wit: &str) -> Option<String> {
     Some(format!("{}.{}", parts.next()?, parts.next()?))
 }
 
-fn generate_manifest(output_dir: &Path) -> Result<()> {
-    // Read Cargo.toml
-    let cargo_toml_content =
-        fs::read_to_string("Cargo.toml").with_context(|| "Failed to read Cargo.toml")?;
-
-    // Parse Cargo.toml
+/// Returns the plugin name and the content of manifest.toml
+fn generate_manifest(cargo_toml: &str, api_version: &str) -> Result<(String, String)> {
     let cargo_toml: toml::Value =
-        toml::from_str(&cargo_toml_content).with_context(|| "Failed to parse Cargo.toml")?;
+        toml::from_str(cargo_toml).with_context(|| "Failed to parse Cargo.toml")?;
 
     // Extract package information
     let package = cargo_toml
@@ -169,16 +175,27 @@ fn generate_manifest(output_dir: &Path) -> Result<()> {
 
     plugin_table.insert(
         "api".to_string(),
-        toml::Value::String(api_version(Path::new("wit"))?),
+        toml::Value::String(api_version.to_string()),
     );
 
     // Extract metadata from [package.metadata.rustpress]
-    if let Some(metadata) = cargo_toml
-        .get("package")
-        .and_then(|p| p.get("metadata"))
+    let metadata = package
+        .get("metadata")
         .and_then(|m| m.get("rustpress"))
-        .and_then(|r| r.as_table())
-    {
+        .and_then(|r| r.as_table());
+
+    // The server refuses plugins without an ID
+    let package_id = metadata
+        .and_then(|m| m.get("package-id"))
+        .and_then(|p| p.as_str())
+        .filter(|id| !id.is_empty())
+        .with_context(|| "Cargo.toml has no package-id under [package.metadata.rustpress]")?;
+    package_table.insert(
+        "id".to_string(),
+        toml::Value::String(package_id.to_string()),
+    );
+
+    if let Some(metadata) = metadata {
         // Title
         if let Some(title) = metadata.get("title").and_then(|t| t.as_str()) {
             package_table.insert("title".to_string(), toml::Value::String(title.to_string()));
@@ -195,14 +212,6 @@ fn generate_manifest(output_dir: &Path) -> Result<()> {
         // Icon
         if let Some(icon) = metadata.get("icon").and_then(|i| i.as_str()) {
             package_table.insert("icon".to_string(), toml::Value::String(icon.to_string()));
-        }
-
-        // Package ID
-        if let Some(package_id) = metadata.get("package-id").and_then(|p| p.as_str()) {
-            package_table.insert(
-                "id".to_string(),
-                toml::Value::String(package_id.to_string()),
-            );
         }
 
         // Hooks
@@ -267,26 +276,12 @@ fn generate_manifest(output_dir: &Path) -> Result<()> {
     let manifest_content = toml::to_string_pretty(&manifest)
         .with_context(|| "Failed to serialize manifest to TOML")?;
 
-    // Write manifest.toml to output directory
-    let manifest_path = output_dir.join("manifest.toml");
-    fs::write(&manifest_path, manifest_content).with_context(|| {
-        format!(
-            "Failed to write manifest.toml to {}",
-            manifest_path.display()
-        )
-    })?;
-
-    println!(
-        "  📋 Generated manifest.toml at {}",
-        manifest_path.display()
-    );
-
-    Ok(())
+    Ok((name.to_string(), manifest_content))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse_api_version;
+    use super::*;
 
     #[test]
     fn reads_the_api_version() {
@@ -297,7 +292,52 @@ mod tests {
 
     #[test]
     fn the_embedded_api_has_a_version() {
-        let wit = include_str!("../../../../wit/world.wit");
+        let wit = include_str!("../../../wit/world.wit");
         assert!(parse_api_version(wit).is_some());
+    }
+
+    #[test]
+    fn the_manifest_needs_a_package_id() {
+        let cargo_toml = "[package]\nname = \"demo\"\nversion = \"1.2.3\"\n";
+        assert!(generate_manifest(cargo_toml, "1.0").is_err());
+
+        let cargo_toml = format!(
+            "{cargo_toml}[package.metadata.rustpress]\npackage-id = \"com.example.demo\"\n"
+        );
+        let (name, manifest) = generate_manifest(&cargo_toml, "1.0").unwrap();
+        assert_eq!(name, "demo");
+        let manifest: toml::Value = toml::from_str(&manifest).unwrap();
+        assert_eq!(manifest["package"]["id"].as_str(), Some("com.example.demo"));
+        assert_eq!(manifest["package"]["version"].as_str(), Some("1.2.3"));
+        assert_eq!(manifest["plugin"]["api"].as_str(), Some("1.0"));
+    }
+
+    #[test]
+    fn finds_the_wasm_file_of_the_plugin_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let message = |package: &str, file: &str| {
+            let manifest = dir.path().join(format!("{package}.toml"));
+            fs::write(&manifest, "").unwrap();
+            serde_json::json!({
+                "reason": "compiler-artifact",
+                "manifest_path": manifest,
+                "filenames": [file],
+            })
+            .to_string()
+        };
+        let messages = [
+            message("dependency", "/elsewhere/dependency.wasm"),
+            "not JSON".to_string(),
+            message("plugin", "/elsewhere/plugin.wasm"),
+        ]
+        .join("\n");
+        let find = |package: &str| {
+            let path = dir.path().join(format!("{package}.toml"));
+            find_wasm(&messages, &fs::canonicalize(path).unwrap())
+        };
+        assert_eq!(find("plugin"), Some("/elsewhere/plugin.wasm".into()));
+
+        fs::write(dir.path().join("other.toml"), "").unwrap();
+        assert_eq!(find("other"), None);
     }
 }

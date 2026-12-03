@@ -302,14 +302,14 @@ Before developing plugins, ensure you have:
 
 - **Rust toolchain**: Install from [rustup.rs](https://rustup.rs/)
 - **wasm32-wasip2 target**: Install with `rustup target add wasm32-wasip2`
-- **cargo-rustpress**: Build from source or install from crates.io
+- **cargo-rustpress**: Install from [crates.io](https://crates.io/crates/cargo-rustpress). The `rustpress` and `rustpress-cli` crates on crates.io are unrelated projects
 
 ```bash
 # Install wasm32-wasip2 target
 rustup target add wasm32-wasip2
 
-# Build rustpress-cli (optional, if not using pre-built binary)
-cargo build --release --bin cargo-rustpress
+# Install cargo-rustpress
+cargo install --locked cargo-rustpress
 ```
 
 #### Creating a New Plugin

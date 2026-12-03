@@ -16,3 +16,5 @@ When releasing a new minor version, for example 1.1:
    ```
 
 3. Add it to the tests in `core/src/plugin/registry.rs`.
+
+After any change in `/wit`, also replace `rustpress-cli/wit` with a copy of it. `cargo test` checks this.
