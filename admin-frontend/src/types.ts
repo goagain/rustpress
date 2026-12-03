@@ -277,6 +277,8 @@ export interface AccessOverview {
 
 export interface AuthorizationInfo {
   app: string;
+  publisher: string | null;
+  local: boolean;
   destination: string;
   scopes: ApiScope[];
   username: string;

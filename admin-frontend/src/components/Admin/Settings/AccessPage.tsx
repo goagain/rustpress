@@ -104,6 +104,20 @@ export function AccessPage() {
       )}
 
       <section className="bg-white rounded-lg shadow p-6">
+        <h2 className="text-lg font-medium text-gray-900">AI assistants</h2>
+        <p className="mt-1 text-sm text-gray-600">
+          Assistants that support MCP, such as Claude, can read and publish entries on this site.
+          Add this address as a custom connector or MCP server. You then sign in here and approve
+          the access.
+        </p>
+        <p className="mt-3">
+          <code className="px-2 py-1 bg-gray-50 border border-gray-200 rounded text-sm break-all">
+            {window.location.origin}/mcp
+          </code>
+        </p>
+      </section>
+
+      <section className="bg-white rounded-lg shadow p-6">
         <h2 className="text-lg font-medium text-gray-900">Access tokens</h2>
         <p className="mt-1 text-sm text-gray-600">
           For your own scripts. A script that has a token can publish on this site without your

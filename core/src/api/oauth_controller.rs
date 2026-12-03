@@ -2,11 +2,14 @@
 //! authorization codes and PKCE (RFC 6749 and 7636).
 //!
 //! Apps have no secret, because programs that run on someone's computer cannot
-//! keep one. PKCE and the registered redirect addresses protect the code.
+//! keep one. PKCE and the registered redirect addresses protect the code. Apps
+//! that publish a document about themselves do not have to be registered.
 
+use crate::api::admin_api::settings_helper::get_setting;
 use crate::api::error::ApiError;
 use crate::api::post_controller::ExtendedAppState;
 use crate::auth::api_token::{self, Scope, ScopeInfo, hash, join_scopes, parse_scopes};
+use crate::auth::client_document::{self, is_document_url};
 use crate::auth::middleware::CurrentUser;
 use crate::entity::{api_apps, api_codes, api_tokens, users};
 use crate::repository::{PostRepository, UserRepository};
@@ -14,13 +17,14 @@ use crate::storage::StorageBackend;
 use axum::{
     Form, Json,
     extract::{Extension, Path, Query, RawQuery, State},
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Duration, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
+    sea_query::OnConflict,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -82,6 +86,32 @@ fn redirect_matches(registered: &str, requested: &str) -> bool {
 fn pkce_matches(challenge: &str, verifier: &str) -> bool {
     (43..=128).contains(&verifier.len())
         && URL_SAFE_NO_PAD.encode(Sha256::digest(verifier)) == challenge
+}
+
+/// Public address of the site, such as `https://example.com`. Apps compare it
+/// with the address that they connected to, so it should be set in the settings.
+pub async fn site_origin(
+    db: &Arc<DatabaseConnection>,
+    headers: &HeaderMap,
+) -> Result<String, ApiError> {
+    let configured = get_setting(db, "site_url")
+        .await
+        .map_err(ApiError::internal)?
+        .and_then(|url| Url::parse(url.trim()).ok())
+        .filter(|url| matches!(url.scheme(), "http" | "https"));
+    if let Some(url) = configured {
+        return Ok(url.origin().ascii_serialization());
+    }
+    let host = headers
+        .get(header::HOST)
+        .and_then(|host| host.to_str().ok())
+        .ok_or(StatusCode::BAD_REQUEST)?;
+    let local = Url::parse(&format!("http://{host}")).map_err(|_| StatusCode::BAD_REQUEST)?;
+    Ok(if is_loopback(&local) {
+        local.origin().ascii_serialization()
+    } else {
+        format!("https://{host}")
+    })
 }
 
 // ---- Settings page ----
@@ -289,6 +319,28 @@ pub struct AuthorizationRequest {
     code_challenge: String,
     #[serde(default)]
     code_challenge_method: String,
+    /// The address that the app wants to use the token for (RFC 8707)
+    resource: Option<String>,
+}
+
+/// Registered apps are in the database. Others are described by their document.
+async fn find_app(db: &DatabaseConnection, client_id: &str) -> Result<api_apps::Model, ApiError> {
+    if is_document_url(client_id) {
+        let document = client_document::fetch(client_id)
+            .await
+            .map_err(ApiError::bad_request)?;
+        return Ok(api_apps::Model {
+            id: client_id.to_string(),
+            name: clean_name(&document.client_name)?,
+            redirect_uris: serde_json::json!(document.redirect_uris),
+            created_at: Utc::now().into(),
+        });
+    }
+    api_apps::Entity::find_by_id(client_id)
+        .one(db)
+        .await
+        .map_err(ApiError::internal)?
+        .ok_or_else(|| ApiError::bad_request("This app is not registered on this site"))
 }
 
 impl AuthorizationRequest {
@@ -297,12 +349,9 @@ impl AuthorizationRequest {
     async fn check(
         &self,
         db: &DatabaseConnection,
+        origin: &str,
     ) -> Result<(api_apps::Model, Url, Vec<Scope>), ApiError> {
-        let app = api_apps::Entity::find_by_id(&self.client_id)
-            .one(db)
-            .await
-            .map_err(ApiError::internal)?
-            .ok_or_else(|| ApiError::bad_request("This app is not registered on this site"))?;
+        let app = find_app(db, &self.client_id).await?;
         let registered: Vec<String> =
             serde_json::from_value(app.redirect_uris.clone()).map_err(ApiError::internal)?;
         if !registered
@@ -322,6 +371,14 @@ impl AuthorizationRequest {
                 "The app must use PKCE with code_challenge_method=S256",
             ));
         }
+        // Tokens only work on this site, so an app must not expect anything else
+        if let Some(resource) = &self.resource
+            && !Url::parse(resource).is_ok_and(|r| r.origin().ascii_serialization() == origin)
+        {
+            return Err(ApiError::bad_request(format!(
+                "The app asked for access to {resource:?}, but this site is {origin}"
+            )));
+        }
         let scopes = parse_scopes(&self.scope).map_err(ApiError::bad_request)?;
         Ok((app, redirect, scopes))
     }
@@ -330,6 +387,10 @@ impl AuthorizationRequest {
 #[derive(Serialize)]
 pub struct AuthorizationInfo {
     app: String,
+    /// The site that published the document about the app. Empty for registered apps
+    publisher: Option<String>,
+    /// The app runs on the user's computer
+    local: bool,
     /// Where the browser continues afterwards
     destination: String,
     scopes: Vec<ScopeInfo>,
@@ -341,10 +402,14 @@ pub struct AuthorizationInfo {
 pub async fn get_authorization<PR: PostRepository, UR: UserRepository, SB: StorageBackend>(
     State(state): AppState<PR, UR, SB>,
     Extension(user): Extension<Arc<CurrentUser>>,
+    headers: HeaderMap,
     Query(request): Query<AuthorizationRequest>,
 ) -> Result<Json<AuthorizationInfo>, ApiError> {
-    let (app, redirect, scopes) = request.check(&state.db).await?;
+    let origin = site_origin(&state.db, &headers).await?;
+    let (app, redirect, scopes) = request.check(&state.db, &origin).await?;
     Ok(Json(AuthorizationInfo {
+        publisher: client_document::publisher(&app.id),
+        local: is_loopback(&redirect),
         app: app.name,
         destination: redirect.origin().ascii_serialization(),
         scopes: scopes.into_iter().map(ScopeInfo::from).collect(),
@@ -364,11 +429,25 @@ pub struct AuthorizationDecision {
 pub async fn decide_authorization<PR: PostRepository, UR: UserRepository, SB: StorageBackend>(
     State(state): AppState<PR, UR, SB>,
     Extension(user): Extension<Arc<CurrentUser>>,
+    headers: HeaderMap,
     Json(decision): Json<AuthorizationDecision>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let request = decision.request;
-    let (app, mut redirect, scopes) = request.check(&state.db).await?;
+    let origin = site_origin(&state.db, &headers).await?;
+    let (app, mut redirect, scopes) = request.check(&state.db, &origin).await?;
     if decision.approve {
+        if is_document_url(&app.id) {
+            let columns = [api_apps::Column::Name, api_apps::Column::RedirectUris];
+            api_apps::Entity::insert(api_apps::ActiveModel::from(app.clone()))
+                .on_conflict(
+                    OnConflict::column(api_apps::Column::Id)
+                        .update_columns(columns)
+                        .to_owned(),
+                )
+                .exec_without_returning(&*state.db)
+                .await
+                .map_err(ApiError::internal)?;
+        }
         let now = Utc::now();
         api_codes::Entity::delete_many()
             .filter(api_codes::Column::ExpiresAt.lt(now))
@@ -398,12 +477,58 @@ pub async fn decide_authorization<PR: PostRepository, UR: UserRepository, SB: St
     if let Some(state) = &request.state {
         redirect.query_pairs_mut().append_pair("state", state);
     }
+    // Lets the app notice answers from another server (RFC 9207)
+    redirect.query_pairs_mut().append_pair("iss", &origin);
     Ok(Json(
         serde_json::json!({ "redirect_to": redirect.as_str() }),
     ))
 }
 
 // ---- Endpoints for apps ----
+
+/// GET /.well-known/oauth-authorization-server describes the OAuth endpoints (RFC 8414)
+pub async fn authorization_server_metadata<
+    PR: PostRepository,
+    UR: UserRepository,
+    SB: StorageBackend,
+>(
+    State(state): AppState<PR, UR, SB>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let origin = site_origin(&state.db, &headers).await?;
+    Ok(Json(serde_json::json!({
+        "issuer": origin,
+        "authorization_endpoint": format!("{origin}/oauth/authorize"),
+        "token_endpoint": format!("{origin}/oauth/token"),
+        "revocation_endpoint": format!("{origin}/oauth/revoke"),
+        "scopes_supported": Scope::ALL.map(Scope::id),
+        "response_types_supported": ["code"],
+        "grant_types_supported": ["authorization_code"],
+        "code_challenge_methods_supported": ["S256"],
+        "token_endpoint_auth_methods_supported": ["none"],
+        "revocation_endpoint_auth_methods_supported": ["none"],
+        "client_id_metadata_document_supported": true,
+        "authorization_response_iss_parameter_supported": true,
+    })))
+}
+
+/// GET /.well-known/oauth-protected-resource tells MCP clients where to get a token (RFC 9728)
+pub async fn protected_resource_metadata<
+    PR: PostRepository,
+    UR: UserRepository,
+    SB: StorageBackend,
+>(
+    State(state): AppState<PR, UR, SB>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let origin = site_origin(&state.db, &headers).await?;
+    Ok(Json(serde_json::json!({
+        "resource": format!("{origin}/mcp"),
+        "authorization_servers": [origin],
+        "scopes_supported": [Scope::PostsWrite.id(), Scope::PostsDelete.id()],
+        "bearer_methods_supported": ["header"],
+    })))
+}
 
 #[derive(Deserialize)]
 pub struct TokenRequest {
