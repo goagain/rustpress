@@ -38,8 +38,8 @@ pub fn parse_rpk(data: &[u8]) -> Result<RpkPackage, BoxError> {
     }
     for i in 0..archive.len() {
         let entry = archive.by_index(i)?;
-        if entry.enclosed_name().is_none() || entry.name().contains('\\') {
-            return Err(format!("Unsafe path in RPK package: {:?}", entry.name()).into());
+        if entry.enclosed_name().is_none() || entry.name()?.contains('\\') {
+            return Err(format!("Unsafe path in RPK package: {:?}", entry.name()?).into());
         }
     }
 
@@ -162,7 +162,7 @@ impl RpkProcessor {
 mod tests {
     use super::*;
     use std::io::Write;
-    use zip::{ZipWriter, write::FileOptions};
+    use zip::{ZipWriter, write::SimpleFileOptions};
 
     fn manifest(id: &str, hook: &str, permission: &str) -> String {
         format!(
@@ -175,7 +175,7 @@ mod tests {
     fn package(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
         for (name, content) in files {
-            zip.start_file(*name, FileOptions::default()).unwrap();
+            zip.start_file(*name, SimpleFileOptions::default()).unwrap();
             zip.write_all(content).unwrap();
         }
         zip.finish().unwrap().into_inner()

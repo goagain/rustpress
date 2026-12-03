@@ -10,7 +10,7 @@ const MAX_HEADERS: usize = 20;
 const MAX_TEXT_BYTES: usize = 8192;
 
 fn check_length(text: &str) -> Result<()> {
-    anyhow::ensure!(text.len() <= MAX_TEXT_BYTES, "the value is too long");
+    wasmtime::ensure!(text.len() <= MAX_TEXT_BYTES, "the value is too long");
     Ok(())
 }
 
@@ -44,7 +44,7 @@ impl HostMediaUpload for PluginHostState {
         check_length(&name)?;
         check_length(&value)?;
         let upload = self.table.get_mut(&this)?;
-        anyhow::ensure!(upload.headers.len() < MAX_HEADERS, "too many headers");
+        wasmtime::ensure!(upload.headers.len() < MAX_HEADERS, "too many headers");
         upload.headers.insert(name, value);
         Ok(())
     }

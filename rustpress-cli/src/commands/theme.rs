@@ -4,7 +4,7 @@ use colored::*;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use zip::{ZipWriter, write::FileOptions};
+use zip::{ZipWriter, write::SimpleFileOptions};
 
 /// Theme-related commands
 #[derive(Args)]
@@ -69,8 +69,9 @@ fn pack(directory: &Path, output_dir: &Path) -> Result<PathBuf> {
     let mut zip = ZipWriter::new(fs::File::create(&output)?);
     for file in files {
         let name = file.to_string_lossy().replace('\\', "/");
-        // The default time is fixed, so the same theme always gives the same file
-        zip.start_file(name, FileOptions::default())?;
+        // With a fixed time, the same theme always gives the same file
+        let options = SimpleFileOptions::default().last_modified_time(zip::DateTime::default());
+        zip.start_file(name, options)?;
         zip.write_all(&fs::read(directory.join(&file))?)?;
     }
     zip.finish()?;
@@ -119,7 +120,7 @@ mod tests {
         let output = pack(theme.path(), theme.path()).unwrap();
         assert_eq!(output.file_name().unwrap(), "a-1.2.0.zip");
         let archive = zip::ZipArchive::new(fs::File::open(output).unwrap()).unwrap();
-        let mut names: Vec<_> = archive.file_names().collect();
+        let mut names: Vec<_> = archive.file_names().map(|name| name.unwrap()).collect();
         names.sort();
         assert_eq!(
             names,

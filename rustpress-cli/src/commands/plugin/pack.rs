@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::Path;
 use tempfile::TempDir;
 use zip::ZipWriter;
-use zip::write::FileOptions;
+use zip::write::SimpleFileOptions;
 
 use super::build;
 
@@ -53,7 +53,7 @@ pub fn pack_plugin(release: &bool, output_dir: &Option<String>) -> Result<()> {
         .with_context(|| format!("Failed to create RPK file: {}", rpk_path.display()))?;
 
     let mut zip = ZipWriter::new(rpk_file);
-    let options = FileOptions::default()
+    let options = SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated)
         .unix_permissions(0o644);
 

@@ -54,21 +54,21 @@ pub fn create_admin_router<
         // POST /api/admin/users/:id/ban - Ban or unban a user
         // POST /api/admin/users/:id/reset-password - Reset user password
         .route("/users", get(get_all_users::<PR, UR, SB>))
-        .route("/users/:id/ban", post(ban_user::<PR, UR, SB>))
+        .route("/users/{id}/ban", post(ban_user::<PR, UR, SB>))
         .route(
-            "/users/:id/reset-password",
+            "/users/{id}/reset-password",
             post(reset_user_password::<PR, UR, SB>),
         )
         // Post management
         // GET /api/admin/posts - Get all posts (admin view)
         // DELETE /api/admin/posts/:id - Delete any post
         .route("/posts", get(get_all_posts::<PR, UR, SB>))
-        .route("/posts/:id", delete(admin_delete_post::<PR, UR, SB>))
+        .route("/posts/{id}", delete(admin_delete_post::<PR, UR, SB>))
         // Content types
         // PUT /api/admin/content-types/:id - Create or replace a type
         // DELETE /api/admin/content-types/:id - Delete a type without entries
         .route(
-            "/content-types/:id",
+            "/content-types/{id}",
             put(put_content_type::<PR, UR, SB>).delete(delete_content_type::<PR, UR, SB>),
         )
         // Plugin management
@@ -88,15 +88,15 @@ pub fn create_admin_router<
             post(install_plugin::<PR, UR, SB>).layer(DefaultBodyLimit::max(MAX_PACKAGE_BYTES)),
         )
         .route(
-            "/plugins/:id",
+            "/plugins/{id}",
             put(update_plugin::<PR, UR, SB>).delete(uninstall_plugin::<PR, UR, SB>),
         )
         .route(
-            "/plugins/:id/permissions",
+            "/plugins/{id}/permissions",
             get(get_plugin_permissions::<PR, UR, SB>).put(update_plugin_permissions::<PR, UR, SB>),
         )
         .route(
-            "/plugins/:id/review-permissions",
+            "/plugins/{id}/review-permissions",
             post(review_plugin_permissions::<PR, UR, SB>),
         )
         // Themes
@@ -108,7 +108,7 @@ pub fn create_admin_router<
             "/themes/upload",
             post(upload_theme::<PR, UR, SB>).layer(DefaultBodyLimit::max(MAX_PACKAGE_BYTES)),
         )
-        .route("/themes/:id", delete(delete_theme::<PR, UR, SB>))
+        .route("/themes/{id}", delete(delete_theme::<PR, UR, SB>))
         // Marketplace
         // GET /api/admin/marketplace - Plugins and themes that can be installed
         // POST /api/admin/marketplace/install - Install or update one of them
@@ -133,7 +133,7 @@ pub fn create_admin_router<
         // GET /api/admin/plugins/:id/settings - Settings without secrets
         // PUT /api/admin/plugins/:id/settings - Change settings
         .route(
-            "/plugins/:id/settings",
+            "/plugins/{id}/settings",
             get(get_plugin_settings::<PR, UR, SB>).put(update_plugin_settings::<PR, UR, SB>),
         )
         // Access for scripts and other apps
@@ -146,9 +146,9 @@ pub fn create_admin_router<
         // POST   /api/admin/access/authorization - Approve or decline it
         .route("/access", get(get_access::<PR, UR, SB>))
         .route("/access/tokens", post(create_token::<PR, UR, SB>))
-        .route("/access/tokens/:id", delete(delete_token::<PR, UR, SB>))
+        .route("/access/tokens/{id}", delete(delete_token::<PR, UR, SB>))
         .route("/access/apps", post(create_app::<PR, UR, SB>))
-        .route("/access/apps/:id", delete(delete_app::<PR, UR, SB>))
+        .route("/access/apps/{id}", delete(delete_app::<PR, UR, SB>))
         .route(
             "/access/authorization",
             get(get_authorization::<PR, UR, SB>).post(decide_authorization::<PR, UR, SB>),
@@ -166,12 +166,12 @@ pub fn create_admin_router<
             get(get_openai_keys::<PR, UR, SB>).post(create_openai_key::<PR, UR, SB>),
         )
         .route(
-            "/openai/keys/:id",
+            "/openai/keys/{id}",
             put(update_openai_key::<PR, UR, SB>).delete(delete_openai_key::<PR, UR, SB>),
         )
-        .route("/openai/keys/:id/test", post(test_openai_key::<PR, UR, SB>))
+        .route("/openai/keys/{id}/test", post(test_openai_key::<PR, UR, SB>))
         .route(
-            "/openai/keys/:id/models",
+            "/openai/keys/{id}/models",
             get(list_openai_models::<PR, UR, SB>).post(set_default_model::<PR, UR, SB>),
         )
         // Apply both auth_middleware and admin_middleware to all admin routes

@@ -10,7 +10,7 @@ use crate::dto::plugin::PluginManifest;
 use reqwest::Url;
 use semver::Version;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use crate::auth::api_token::sha256_hex;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
@@ -237,7 +237,7 @@ impl Marketplace {
     pub async fn download(&self, release: &Release) -> anyhow::Result<Vec<u8>> {
         let data = self.fetch(&release.url, MAX_PACKAGE_BYTES).await?;
         anyhow::ensure!(
-            format!("{:x}", Sha256::digest(&data)) == release.sha256,
+            sha256_hex(&data) == release.sha256,
             "The downloaded file is not the one that was reviewed"
         );
         Ok(data)
@@ -389,9 +389,9 @@ mod tests {
         let market = Marketplace::new(&format!("{base}/index.json")).unwrap();
         let mut release = package(&[("1.0.0", "1.0", None)]).versions.remove(0);
         release.url = Url::parse(&format!("{base}/a")).unwrap();
-        release.sha256 = format!("{:x}", Sha256::digest(b"package"));
+        release.sha256 = sha256_hex(b"package");
         assert_eq!(market.download(&release).await.unwrap(), b"package");
-        release.sha256 = format!("{:x}", Sha256::digest(b"other"));
+        release.sha256 = sha256_hex(b"other");
         assert!(market.download(&release).await.is_err());
         assert!(market.fetch(&release.url, 3).await.is_err());
         assert!(market.packages().await.is_err());

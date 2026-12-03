@@ -11,7 +11,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 log = "0.4"
-wit-bindgen = "0.50.0"
+wit-bindgen = "0.64"
 
 # 🔥 Rustpress Plugin Configuration
 # Uncomment and modify the following sections to configure your plugin

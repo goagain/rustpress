@@ -26,11 +26,11 @@ wasmtime::component::bindgen!({
     imports: { default: async | trappable },
     exports: { default: async },
     with: {
-        "rustpress:plugin/posts/post-draft": crate::dto::CreatePostRequest,
-        "rustpress:plugin/ai/chat-request": crate::dto::ChatCompletionRequest,
-        "rustpress:plugin/ai/chat-response": crate::dto::ChatCompletionResponse,
-        "rustpress:plugin/ai/token-usage": TokenUsage,
-        "rustpress:plugin/media/media-upload": crate::media::MediaUpload,
+        "rustpress:plugin/posts.post-draft": crate::dto::CreatePostRequest,
+        "rustpress:plugin/ai.chat-request": crate::dto::ChatCompletionRequest,
+        "rustpress:plugin/ai.chat-response": crate::dto::ChatCompletionResponse,
+        "rustpress:plugin/ai.token-usage": TokenUsage,
+        "rustpress:plugin/media.media-upload": crate::media::MediaUpload,
     },
 });
 

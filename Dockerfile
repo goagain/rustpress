@@ -35,7 +35,7 @@ COPY admin-frontend/ ./
 RUN npm run build
 
 # Stage 3: Build Rust backend
-FROM rust:1.95-alpine AS rust-builder
+FROM rust:1.100.1-alpine AS rust-builder
 
 # Install build dependencies
 RUN apk add --no-cache musl-dev pkgconfig openssl-dev openssl-libs-static

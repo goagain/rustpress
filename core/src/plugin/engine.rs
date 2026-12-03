@@ -35,7 +35,6 @@ impl PluginEngine {
         // 1. initialize Engine (very expensive operation)
         let mut config = Config::new();
         config.wasm_component_model(true); // enable component model
-        config.async_support(true); // enable async support
         config.consume_fuel(true); // bound CPU time per call
         let engine = Engine::new(&config)?;
 
@@ -70,6 +69,7 @@ impl PluginEngine {
     pub fn compile(&self, manifest: &PluginManifest, wasm: &[u8]) -> anyhow::Result<CompiledPlugin> {
         super::check_api_version(manifest).map_err(anyhow::Error::msg)?;
         let component = Component::from_binary(&self.engine, wasm)
+            .map_err(anyhow::Error::from)
             .context("plugin.wasm is not a valid WebAssembly component")?;
 
         let component_type = component.component_type();
@@ -86,6 +86,7 @@ impl PluginEngine {
         let plugin = self
             .linker
             .instantiate_pre(&component)
+            .map_err(anyhow::Error::from)
             .context("The plugin does not match the plugin API of this server")?;
         for hook in &manifest.plugin.hooks {
             match hook.as_str() {
@@ -98,6 +99,7 @@ impl PluginEngine {
                 "store_media" => store_media::GuestIndices::new(&plugin).map(drop),
                 other => anyhow::bail!("Unknown hook: {other}"),
             }
+            .map_err(anyhow::Error::from)
             .with_context(|| format!("The plugin implements the hook '{hook}' incorrectly"))?;
         }
         Ok(plugin)
@@ -106,7 +108,8 @@ impl PluginEngine {
 
 fn limit_cpu<T>(store: &mut Store<T>, fuel: u64) -> anyhow::Result<()> {
     store.set_fuel(fuel)?;
-    store.fuel_async_yield_interval(Some(FUEL_YIELD_INTERVAL))
+    store.fuel_async_yield_interval(Some(FUEL_YIELD_INTERVAL))?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -123,7 +126,7 @@ mod tests {
         let module = Module::new(engine, wat)?;
         let instance = Instance::new_async(&mut store, &module, &[]).await?;
         let run = instance.get_typed_func::<(), i32>(&mut store, "run")?;
-        run.call_async(&mut store, ()).await
+        Ok(run.call_async(&mut store, ()).await?)
     }
 
     #[tokio::test]

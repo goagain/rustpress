@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: rustup toolchain install 1.95 --profile minimal && rustup default 1.95
+      - run: rustup toolchain install
       # Includes loading plugins built for every past plugin API version
       - run: cargo test --workspace --locked
 

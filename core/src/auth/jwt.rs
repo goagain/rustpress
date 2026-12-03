@@ -96,7 +96,7 @@ impl JwtUtil {
         encode(
             &Header::default(),
             &claims,
-            &EncodingKey::from_secret(Self::get_secret().as_bytes()),
+            &EncodingKey::from_secret(Self::get_secret().as_bytes())?,
         )
     }
 
@@ -106,7 +106,7 @@ impl JwtUtil {
         encode(
             &Header::default(),
             &claims,
-            &EncodingKey::from_secret(Self::get_secret().as_bytes()),
+            &EncodingKey::from_secret(Self::get_secret().as_bytes())?,
         )
     }
 
@@ -114,7 +114,7 @@ impl JwtUtil {
     pub fn verify_token(token: &str) -> Result<Claims, jsonwebtoken::errors::Error> {
         let token_data = decode::<Claims>(
             token,
-            &DecodingKey::from_secret(Self::get_secret().as_bytes()),
+            &DecodingKey::from_secret(Self::get_secret().as_bytes())?,
             &Validation::default(),
         )?;
         Ok(token_data.claims)
@@ -148,7 +148,7 @@ mod tests {
         let forged = encode(
             &Header::default(),
             &claims,
-            &EncodingKey::from_secret(b"your-secret-key-change-in-production"),
+            &EncodingKey::from_secret(b"your-secret-key-change-in-production").unwrap(),
         )
         .unwrap();
         assert!(JwtUtil::verify_token(&forged).is_err());
