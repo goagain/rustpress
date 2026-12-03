@@ -525,7 +525,7 @@ pub async fn protected_resource_metadata<
     Ok(Json(serde_json::json!({
         "resource": format!("{origin}/mcp"),
         "authorization_servers": [origin],
-        "scopes_supported": [Scope::PostsWrite.id(), Scope::PostsDelete.id()],
+        "scopes_supported": Scope::ALL.map(Scope::id),
         "bearer_methods_supported": ["header"],
     })))
 }
