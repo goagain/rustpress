@@ -1,172 +1,75 @@
-use log::*;
+wit_bindgen::generate!({
+    path: "wit",
+    // Export only the hooks this plugin handles
+    inline: r#"
+        package example:auto-summary;
+
+        world plugin {
+            include rustpress:plugin/imports@1.0.0;
+            export rustpress:plugin/filter-post-published@1.0.0;
+        }
+    "#,
+    world: "example:auto-summary/plugin",
+    generate_all,
+});
 
 mod logger;
 
-wit_bindgen::generate!({
-    world: "plugin-world",
-    path: "./wit",
-    pub_export_macro: true
-});
+use crate::exports::rustpress::plugin::filter_post_published::{Guest, PostDraft};
+use crate::rustpress::plugin::ai::ChatRequest;
+use crate::rustpress::plugin::posts::list_categories;
 
-use crate::exports::rustpress::plugin::event_handler::*;
-use crate::rustpress::plugin::ai::*;
-use crate::rustpress::plugin::posts::*;
-struct AutoSummaryPlugin;
+const SUMMARY_PROMPT: &str = "You write summaries of blog posts. \
+    Summarize the post in less than 50 words, in the language of the post. \
+    Return only the summary.";
 
-impl Guest for AutoSummaryPlugin {
-    fn handle_filter(event: PluginFilterEvent) -> anyhow::Result<PluginFilterEvent, String> {
-        logger::Logger::init();
+const CATEGORY_PROMPT: &str = "You choose categories for blog posts. \
+    Answer with a single word or short phrase in the language of the post. \
+    Prefer one of the existing categories if it fits. Return only the category.";
 
-        info!("Processing event for auto-summary plugin");
-        match event {
-            PluginFilterEvent::OnPostPublishedFilter(data) => {
-                let processed_data = on_post_published(data).map_err(|e| e.to_string())?;
-                Ok(PluginFilterEvent::OnPostPublishedFilter(processed_data))
-            }
-            _ => Ok(event),
+struct AutoSummary;
+
+/// Fills in a missing description and category
+impl Guest for AutoSummary {
+    fn handle(post: &PostDraft) -> Result<(), String> {
+        logger::init();
+        let text = format!("Title: {}\n\nContent: {}", post.title(), post.content());
+
+        if is_empty(post.description()) {
+            post.set_description(Some(&ask(SUMMARY_PROMPT, &text)?));
         }
-    }
-    fn handle_action(event: PluginActionEvent) {
-        logger::Logger::init();
-
-        info!("Processing action for auto-summary plugin");
-        // For now, just log the event
-        match event {
-            _ => (),
+        if is_empty(post.category()) {
+            // Existing categories only improve the answer
+            let existing = list_categories().unwrap_or_else(|e| {
+                log::warn!("Could not list categories: {}", e.message);
+                Vec::new()
+            });
+            let prompt = format!(
+                "{CATEGORY_PROMPT} Existing categories, most used first: {}",
+                existing.join(", ")
+            );
+            post.set_category(Some(&ask(&prompt, &text)?));
         }
-    }
-}
-
-fn on_post_published(
-    mut post: OnPostPublishedData,
-) -> anyhow::Result<OnPostPublishedData, anyhow::Error> {
-    // Skip if description is already set
-    if let Some(description) = post.description.clone() {
-        if !description.is_empty() {
-            info!("Post already has description, skipping auto-summary");
-            return Ok(post);
-        }
-    }
-
-    info!("Generating AI summary for post: {}", post.title);
-
-    // Generate summary using AI
-    match generate_summary(&post) {
-        Ok(summary) => {
-            post.description = Some(summary.clone());
-            info!("Generated summary: {}", summary);
-        }
-        Err(e) => {
-            error!("Failed to generate summary: {}", e);
-            // Return post unchanged if AI fails
-            return Err(anyhow::anyhow!("Failed to generate summary: {}", e));
-        }
-    }
-
-    match generate_category(&post) {
-        Ok(category) => {
-            info!("Generated category: {}", category);
-            post.category = Some(category);
-        }
-        Err(e) => {
-            error!("Failed to generate category: {}", e);
-            return Err(anyhow::anyhow!("Failed to generate category: {}", e));
-        }
-    }
-    Ok(post)
-}
-
-fn generate_summary(post: &OnPostPublishedData) -> anyhow::Result<String> {
-    let system_prompt = "You are a helpful assistant that generates summaries of blog posts. 
-        Your task is to generate a summary of the given blog post in less than 50 words.
-        The summary should be in the same language as the blog post. If the language is not detected, use English.
-        The summary should be concise and to the point.
-        The summary should be in markdown format.
-
-        Please only return the summary, no other text.
-    ";
-
-    let user_prompt = format!("Title: {}\n\nContent: {}", post.title, post.content);
-
-    // Create chat completion request
-    let messages = vec![
-        ChatMessage {
-            role: "system".to_string(),
-            content: system_prompt.to_string(),
-        },
-        ChatMessage {
-            role: "user".to_string(),
-            content: user_prompt,
-        },
-    ];
-
-    // Call AI chat completion
-    match chat_completion(&ChatCompletionRequest {
-        model: None, // Use default model
-        messages,
-        max_tokens: None,
-    }) {
-        Ok(response) => {
-            if let Some(choice) = response.choices.first() {
-                let summary = choice.message.content.trim();
-                info!("Generated summary: {}", summary);
-                Ok(summary.to_string())
-            } else {
-                Err(anyhow::anyhow!("No response choices returned from AI"))
-            }
-        }
-        Err(e) => Err(anyhow::anyhow!("AI chat completion failed: {}", e)),
+        Ok(())
     }
 }
 
-fn generate_category(post: &OnPostPublishedData) -> anyhow::Result<String> {
-    if let Some(post) = post.category.clone() {
-        info!("Post already has category, skipping auto-label");
-        return Ok(post);
-    }
-
-    let categories = list_categories();
-
-    let system_prompt = format!("You are a helpful assistant that generates labels for blog posts.
-        Your task is to generate a label for the given blog post.
-        The label should be a single word or phrase that describes the post.
-        The label should be in the same language as the blog post. If the language is not detected, use English.
-        The label should be concise and to the point.
-
-        The following is a list of categories, ranked by frequency (categories appearing more often are listed first).
-        Categories: {:?}.
-        If the post is not related to any of the categories, generate a new category.
-    ", categories.join(", "));
-
-    let user_prompt = format!("Title: {}\n\nContent: {}", post.title, post.content);
-
-    let messages = vec![
-        ChatMessage {
-            role: "system".to_string(),
-            content: system_prompt.to_string(),
-        },
-        ChatMessage {
-            role: "user".to_string(),
-            content: user_prompt,
-        },
-    ];
-
-    match chat_completion(&ChatCompletionRequest {
-        model: None, // Use default model
-        messages,
-        max_tokens: None,
-    }) {
-        Ok(response) => {
-            if let Some(choice) = response.choices.first() {
-                let category = choice.message.content.trim();
-                info!("Generated category: {}", category);
-                Ok(category.to_string())
-            } else {
-                Err(anyhow::anyhow!("No response choices returned from AI"))
-            }
-        }
-        Err(e) => Err(anyhow::anyhow!("AI chat completion failed: {}", e)),
-    }
+fn is_empty(value: Option<String>) -> bool {
+    value.is_none_or(|v| v.trim().is_empty())
 }
 
-export!(AutoSummaryPlugin);
+fn ask(system: &str, user: &str) -> Result<String, String> {
+    let request = ChatRequest::new();
+    request.add_message("system", system);
+    request.add_message("user", user);
+    let response = request
+        .send()
+        .map_err(|e| format!("AI request failed: {}", e.message))?;
+    let answer = response.content().trim().to_string();
+    if answer.is_empty() {
+        return Err("The AI returned an empty answer".to_string());
+    }
+    Ok(answer)
+}
+
+export!(AutoSummary);

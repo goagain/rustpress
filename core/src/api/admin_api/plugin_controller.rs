@@ -1,3 +1,4 @@
+use crate::api::error::ApiError;
 use crate::dto::{
     AdminPluginEnableResponse, AdminPluginListResponse, AdminPluginUpdateRequest,
     ApprovePluginPermissionsRequest, PluginPermissionsResponse, UpdatePluginPermissionsRequest,
@@ -13,6 +14,11 @@ use std::sync::Arc;
 
 // Plugin management
 use crate::entity::plugins;
+
+fn incompatible(e: anyhow::Error) -> ApiError {
+    tracing::warn!("Plugin refused: {e:#}");
+    ApiError::bad_request(format!("{e:#}"))
+}
 
 /// Get all plugins
 #[utoipa::path(
@@ -86,7 +92,7 @@ pub async fn update_plugin<
     Extension(_current_user): Extension<Arc<crate::auth::middleware::CurrentUser>>,
     Path(id): Path<i64>,
     axum::Json(payload): axum::Json<AdminPluginUpdateRequest>,
-) -> Result<Json<AdminPluginEnableResponse>, StatusCode> {
+) -> Result<Json<AdminPluginEnableResponse>, ApiError> {
     // Get database connection from state
     let db = state.db.clone();
 
@@ -95,6 +101,23 @@ pub async fn update_plugin<
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::NOT_FOUND)?;
+
+    // Find out now whether it can run, before it is marked as enabled
+    if payload.enabled == Some(true) && !plugin_model.enabled {
+        state
+            .plugin_registry
+            .check_installed(&plugin_model.plugin_id, &plugin_model.version)
+            .await
+            .map_err(incompatible)?;
+
+        let mut types = crate::content::load(&db).await.map_err(ApiError::internal)?;
+        for content_type in crate::content::declared_by(&plugin_model) {
+            if let Some(problem) = crate::content::conflict(&types, &content_type) {
+                return Err(ApiError::bad_request(problem));
+            }
+            types.push(content_type);
+        }
+    }
 
     // Check if we're enabling the plugin and analyze new permissions
     let new_permissions = if payload.enabled == Some(true) && !plugin_model.enabled {
@@ -111,7 +134,7 @@ pub async fn update_plugin<
                     plugin_model.name,
                     e
                 );
-                return Err(StatusCode::INTERNAL_SERVER_ERROR);
+                return Err(StatusCode::INTERNAL_SERVER_ERROR.into());
             }
         }
     } else {
@@ -165,7 +188,7 @@ pub async fn update_plugin<
             .await
         {
             tracing::error!("Failed to load enabled plugin {}: {}", updated.plugin_id, e);
-            return Err(StatusCode::INTERNAL_SERVER_ERROR);
+            return Err(StatusCode::INTERNAL_SERVER_ERROR.into());
         }
         tracing::info!("Plugin {} loaded into registry", updated.plugin_id);
     } else if was_enabled && !updated.enabled {
@@ -176,7 +199,7 @@ pub async fn update_plugin<
             .await
         {
             tracing::error!("Failed to unload disabled plugin {}: {}", updated.name, e);
-            return Err(StatusCode::INTERNAL_SERVER_ERROR);
+            return Err(StatusCode::INTERNAL_SERVER_ERROR.into());
         }
         tracing::info!("Plugin {} unloaded from registry", updated.name);
     }
@@ -269,7 +292,7 @@ pub async fn install_plugin<
     State(state): State<Arc<crate::api::post_controller::ExtendedAppState<PR, UR, SB>>>,
     Extension(_current_user): Extension<Arc<crate::auth::middleware::CurrentUser>>,
     mut multipart: Multipart,
-) -> Result<StatusCode, StatusCode> {
+) -> Result<StatusCode, ApiError> {
     // Read RPK file from multipart form
     let field = multipart
         .next_field()
@@ -288,6 +311,13 @@ pub async fn install_plugin<
         tracing::error!("Failed to read RPK file data: {}", e);
         StatusCode::BAD_REQUEST
     })?;
+
+    // Reject packages that are malformed, unsafe or made for another API version
+    state
+        .plugin_registry
+        .check_package(&rpk_data)
+        .await
+        .map_err(incompatible)?;
 
     // Install plugin using plugin registry
     let (_manifest, _update_analysis) = state
@@ -438,6 +468,8 @@ fn get_permission_description(permission: &str) -> Option<String> {
         "post:read" => Some("Read access to blog posts and their content".to_string()),
         "post:write" => Some("Write/modify access to blog posts".to_string()),
         "post:list_category" => Some("List all categories and their post counts".to_string()),
+        "ai:usage" => Some("See which plugins use AI and how many tokens".to_string()),
+        "ai:list_models" => Some("List available AI models".to_string()),
         "ai:chat" => Some("Access to AI chat completion APIs".to_string()),
         _ => None,
     }
@@ -539,11 +571,10 @@ pub async fn review_plugin_permissions<
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
 
-    // Update plugin status to enabled and set granted permissions
+    // Update plugin status to enabled (permissions were stored above)
     let mut plugin_model: plugins::ActiveModel = plugin.into();
     plugin_model.status = Set("enabled".to_string());
     plugin_model.enabled = Set(true);
-    plugin_model.granted_permissions = Set(Some(serde_json::json!(payload.approved_permissions)));
     plugin_model
         .update(&*db)
         .await

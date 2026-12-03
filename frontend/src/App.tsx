@@ -1,145 +1,55 @@
-import { useState, useEffect } from 'react';
-import { Routes, Route, useLocation, useNavigate } from 'react-router-dom';
-import { NavBar } from './components/Layout/NavBar';
-import { SideBar } from './components/Layout/SideBar';
-import { LoginModal } from './components/Auth/LoginModal';
-import { PostVersions } from './components/Blog/PostVersions';
-import { HomePage } from './components/Pages/HomePage';
-import { PostDetailPage } from './components/Pages/PostDetailPage';
-import { CreatePostPage } from './components/Pages/CreatePostPage';
-import { EditPostPage } from './components/Pages/EditPostPage';
-import { api, isAuthenticated, clearTokens } from './services/api';
-import type { PostResponse } from './types';
+import { useEffect, useState } from 'react';
+import { Link, Navigate, Route, Routes } from 'react-router-dom';
+import { LoginForm } from './components/Auth/LoginForm';
+import { EditorPage } from './components/Pages/EditorPage';
+import { WritePage } from './components/Pages/WritePage';
+import { clearTokens, isAuthenticated } from './services/api';
 
+/** The writing app. Reading pages are rendered on the server by the theme. */
 export default function App() {
   const [authenticated, setAuthenticated] = useState(isAuthenticated());
-  const [showLoginModal, setShowLoginModal] = useState(false);
-  const [editingPost, setEditingPost] = useState<PostResponse | null>(null);
-  const [showVersions, setShowVersions] = useState(false);
-  const [currentPost, setCurrentPost] = useState<PostResponse | null>(null);
-  const location = useLocation();
-  const navigate = useNavigate();
 
-  // Monitor authentication state changes
+  // Notice when the session expires or ends in another tab
   useEffect(() => {
-    const checkAuth = () => {
-      setAuthenticated(isAuthenticated());
-    };
-
-    // Periodically check authentication state (handle token expiration, etc.)
-    const interval = setInterval(checkAuth, 1000);
+    const interval = setInterval(() => setAuthenticated(isAuthenticated()), 1000);
     return () => clearInterval(interval);
   }, []);
 
-  // Load current post data when navigating to post detail page
-  useEffect(() => {
-    const loadCurrentPost = async () => {
-      const pathParts = location.pathname.split('/');
-      if (pathParts[1] === 'posts' && pathParts[2] && !pathParts[3]) {
-        // We're on a post detail page
-        try {
-          const postId = parseInt(pathParts[2]);
-          if (!isNaN(postId)) {
-            const post = await api.getPost(postId);
-            setCurrentPost(post);
-          }
-        } catch (error) {
-          console.error('Failed to load post:', error);
-          setCurrentPost(null);
-        }
-      } else {
-        // Not on a post detail page, clear current post
-        setCurrentPost(null);
-      }
-    };
-
-    loadCurrentPost();
-  }, [location.pathname]);
-
-  const handleLoginSuccess = () => {
-    setAuthenticated(true);
-    setShowLoginModal(false);
-  };
+  if (!authenticated) {
+    return <LoginForm onSuccess={() => setAuthenticated(true)} />;
+  }
 
   const handleLogout = () => {
     clearTokens();
     setAuthenticated(false);
-    setEditingPost(null);
-    setCurrentPost(null);
-    navigate('/');
-  };
-
-  const handlePostSelect = (post: PostResponse) => {
-    navigate(`/posts/${post.id}`);
-  };
-
-  const handleCreatePost = () => {
-    navigate('/posts/create');
-  };
-
-  const handleEditPost = (post: PostResponse) => {
-    setEditingPost(post);
-    navigate(`/posts/${post.id}/edit`);
-  };
-
-  const handleVersionsClose = () => {
-    setShowVersions(false);
-  };
-
-  const handleVersionRestored = () => {
-    setShowVersions(false);
-    window.location.reload();
-  };
-
-  // Get current post summary for sidebar
-  const getPostSummary = (): string | undefined => {
-    return currentPost?.description || undefined;
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 font-sans selection:bg-orange-100">
-      <NavBar
-        authenticated={authenticated}
-        onLogin={() => setShowLoginModal(true)}
-        onLogout={handleLogout}
-      />
-
-      <main className="mx-auto max-w-5xl px-4 py-12 sm:px-6 lg:px-8">
-        <div className="flex flex-col lg:flex-row gap-12">
-          {/* Post content area - viewable without login */}
-          <div className="flex-1 min-w-0">
-            <Routes>
-              <Route path="/" element={<HomePage onPostSelect={handlePostSelect} />} />
-              <Route path="/posts/:id" element={<PostDetailPage onEdit={handleEditPost} />} />
-              <Route path="/posts/create" element={<CreatePostPage />} />
-              <Route path="/posts/:id/edit" element={<EditPostPage editingPost={editingPost} />} />
-            </Routes>
-          </div>
-
-          <SideBar
-            authenticated={authenticated}
-            onLogin={() => setShowLoginModal(true)}
-            onCreatePost={handleCreatePost}
-            postSummary={getPostSummary()}
-          />
-        </div>
+    <div className="min-h-screen">
+      <header className="mx-auto flex max-w-5xl flex-wrap items-baseline gap-x-6 gap-y-2 px-5 py-6">
+        <Link to="/write" className="text-lg font-bold">
+          Write
+        </Link>
+        <nav className="ml-auto flex gap-6 text-soft">
+          <a href="/" className="hover:text-accent hover:underline">
+            View site
+          </a>
+          <a href="/admin/" className="hover:text-accent hover:underline">
+            Admin
+          </a>
+          <button onClick={handleLogout} className="cursor-pointer hover:text-accent hover:underline">
+            Sign out
+          </button>
+        </nav>
+      </header>
+      <main className="mx-auto max-w-5xl px-5 pt-6 pb-20">
+        <Routes>
+          <Route path="/write" element={<WritePage />} />
+          <Route path="/write/new/:type" element={<EditorPage />} />
+          <Route path="/write/:id" element={<EditorPage />} />
+          <Route path="*" element={<Navigate to="/write" replace />} />
+        </Routes>
       </main>
-
-      {/* Login modal */}
-      <LoginModal
-        isOpen={showLoginModal}
-        onClose={() => setShowLoginModal(false)}
-        onSuccess={handleLoginSuccess}
-      />
-
-      {/* Version history modal */}
-      {showVersions && (
-        <PostVersions
-          postId="0" // This will be set when opening versions
-          onClose={handleVersionsClose}
-          onRestore={handleVersionRestored}
-        />
-      )}
     </div>
   );
 }

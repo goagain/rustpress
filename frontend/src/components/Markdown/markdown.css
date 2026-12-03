@@ -1,3 +1,5 @@
+@import "highlight.js/styles/github-dark.css" (prefers-color-scheme: dark);
+
 /* GitHub-style Markdown Rendering */
 
 .markdown-body {
@@ -5,8 +7,8 @@
   font-size: 16px;
   line-height: 1.5;
   word-wrap: break-word;
-  color: #24292f;
-  background-color: #ffffff;
+  color: var(--color-ink);
+  background-color: transparent;
 }
 
 /* Headings */
@@ -15,19 +17,19 @@
   margin-bottom: 16px;
   font-weight: 600;
   line-height: 1.25;
-  color: #24292f;
+  color: var(--color-ink);
 }
 
 .markdown-h1 {
   font-size: 2em;
   padding-bottom: 0.3em;
-  border-bottom: 1px solid #d0d7de;
+  border-bottom: 1px solid var(--color-rule);
 }
 
 .markdown-h2 {
   font-size: 1.5em;
   padding-bottom: 0.3em;
-  border-bottom: 1px solid #d0d7de;
+  border-bottom: 1px solid var(--color-rule);
 }
 
 .markdown-h3 {
@@ -44,7 +46,7 @@
 
 .markdown-h6 {
   font-size: 0.85em;
-  color: #656d76;
+  color: var(--color-soft);
 }
 
 /* Paragraphs */
@@ -55,7 +57,7 @@
 
 /* Links */
 .markdown-link {
-  color: #0969da;
+  color: var(--color-accent);
   text-decoration: none;
 }
 
@@ -67,8 +69,8 @@
 .markdown-image {
   max-width: 100%;
   box-sizing: border-box;
-  background-color: #ffffff;
-  border: 1px solid #d0d7de;
+  background-color: transparent;
+  border: 1px solid var(--color-rule);
   border-radius: 6px;
   padding: 3px;
   margin-top: 10px;
@@ -80,7 +82,7 @@
   padding: 0.2em 0.4em;
   margin: 0;
   font-size: 85%;
-  background-color: rgba(175, 184, 193, 0.2);
+  background-color: var(--color-tint);
   border-radius: 6px;
   font-family: ui-monospace, SFMono-Regular, "SF Mono", Consolas, "Liberation Mono", Menlo, monospace;
   white-space: nowrap;
@@ -99,11 +101,11 @@
   overflow: auto;
   font-size: 85%;
   line-height: 1.45;
-  background-color: #f6f8fa;
+  background-color: var(--color-tint);
   border-radius: 6px;
   margin-top: 0;
   margin-bottom: 16px;
-  border: 1px solid #d0d7de;
+  border: 1px solid var(--color-rule);
 }
 
 .markdown-pre code {
@@ -173,8 +175,8 @@
 /* Blockquotes */
 .markdown-blockquote {
   padding: 0 1em;
-  color: #656d76;
-  border-left: 0.25em solid #d0d7de;
+  color: var(--color-soft);
+  border-left: 0.25em solid var(--color-rule);
   margin: 0;
   margin-bottom: 16px;
 }
@@ -206,22 +208,22 @@
 .markdown-table th,
 .markdown-table td {
   padding: 6px 13px;
-  border: 1px solid #d0d7de;
+  border: 1px solid var(--color-rule);
   text-align: left;
 }
 
 .markdown-table-header {
   font-weight: 600;
-  background-color: #f6f8fa;
+  background-color: var(--color-tint);
 }
 
 .markdown-table-row {
-  background-color: #ffffff;
-  border-top: 1px solid #d0d7de;
+  background-color: transparent;
+  border-top: 1px solid var(--color-rule);
 }
 
 .markdown-table-row:nth-child(2n) {
-  background-color: #f6f8fa;
+  background-color: var(--color-tint);
 }
 
 .markdown-table-cell {
@@ -254,7 +256,7 @@
   height: 0.25em;
   padding: 0;
   margin: 24px 0;
-  background-color: #d0d7de;
+  background-color: var(--color-rule);
   border: 0;
   border: 0;
   border-radius: 1px;
@@ -263,7 +265,7 @@
 /* Text formatting */
 .markdown-strong {
   font-weight: 600;
-  color: #24292f;
+  color: var(--color-ink);
 }
 
 .markdown-em {
@@ -296,18 +298,18 @@
 }
 
 .markdown-note {
-  background-color: #ddf4ff;
-  border-color: #0969da;
+  background-color: var(--color-tint);
+  border-color: var(--color-accent);
 }
 
 .markdown-warning {
-  background-color: #fff8c5;
-  border-color: #9a6700;
+  background-color: var(--color-tint);
+  border-color: light-dark(#9a6700, #e5b478);
 }
 
 .markdown-tip {
-  background-color: #dafbe1;
-  border-color: #1a7f37;
+  background-color: var(--color-tint);
+  border-color: var(--color-accent);
 }
 
 /* Fix for nested code blocks in lists */

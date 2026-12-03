@@ -66,8 +66,8 @@ export function PostVersions({ postId, onClose, onRestore, onViewVersion }: Post
   // If viewing a specific version, show the detail view
   if (viewingVersionId) {
     return (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4 overflow-y-auto">
-        <div className="bg-white rounded-xl shadow-xl max-w-5xl w-full my-8">
+      <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4 overflow-y-auto">
+        <div className="bg-paper rounded-md max-w-5xl w-full my-8">
           <PostVersionDetail
             postId={postId}
             versionId={viewingVersionId}
@@ -80,22 +80,22 @@ export function PostVersions({ postId, onClose, onRestore, onViewVersion }: Post
 
   if (loading) {
     return (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-        <div className="bg-white rounded-xl p-8 max-w-2xl w-full mx-4">
-          <div className="text-center text-slate-400">Loading versions...</div>
+      <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+        <div className="bg-paper rounded-md p-8 max-w-2xl w-full mx-4">
+          <div className="text-center text-soft">Loading versions...</div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-xl shadow-xl max-w-4xl w-full max-h-[90vh] flex flex-col">
-        <div className="flex items-center justify-between p-6 border-b border-slate-200">
-          <h2 className="text-2xl font-bold text-slate-900">Version History</h2>
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+      <div className="bg-paper rounded-md max-w-4xl w-full max-h-[90vh] flex flex-col">
+        <div className="flex items-center justify-between p-6 border-b border-rule">
+          <h2 className="text-2xl font-bold text-ink">Version History</h2>
           <button
             onClick={onClose}
-            className="p-2 text-slate-400 hover:text-slate-600 transition-colors"
+            className="p-2 text-soft hover:text-ink transition-colors"
           >
             <X size={24} />
           </button>
@@ -103,13 +103,13 @@ export function PostVersions({ postId, onClose, onRestore, onViewVersion }: Post
 
         <div className="flex-1 overflow-y-auto p-6">
           {error && (
-            <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg mb-4">
+            <div className="notice-error mb-4">
               {error}
             </div>
           )}
 
           {versions.length === 0 ? (
-            <div className="text-center py-12 text-slate-500">
+            <div className="text-center py-12 text-soft">
               <p>No version history available</p>
             </div>
           ) : (
@@ -117,7 +117,7 @@ export function PostVersions({ postId, onClose, onRestore, onViewVersion }: Post
               {versions.map((version) => (
                 <div
                   key={version.id}
-                  className="border border-slate-200 rounded-lg p-4 hover:shadow-md transition-shadow"
+                  className="border border-rule rounded-lg p-4 "
                 >
                   <div className="flex items-start justify-between gap-4">
                     <div 
@@ -125,23 +125,23 @@ export function PostVersions({ postId, onClose, onRestore, onViewVersion }: Post
                       onClick={() => handleViewVersion(version.id)}
                     >
                       <div className="flex items-center gap-3 mb-2">
-                        <span className="inline-flex items-center gap-1 px-2 py-1 bg-slate-100 text-slate-700 text-xs font-medium rounded">
+                        <span className="inline-flex items-center gap-1 px-2 py-1 bg-tint text-ink text-xs font-medium rounded">
                           Version {version.version_number}
                         </span>
-                        <span className="inline-flex items-center gap-1 text-xs text-slate-500">
+                        <span className="inline-flex items-center gap-1 text-xs text-soft">
                           <Clock size={12} />
                           {new Date(version.created_at).toLocaleString()}
                         </span>
                         {version.change_note && (
-                          <span className="text-xs text-slate-600 italic">
+                          <span className="text-xs text-soft italic">
                             "{version.change_note}"
                           </span>
                         )}
                       </div>
-                      <h3 className="font-semibold text-slate-900 mb-1 hover:text-orange-600 transition-colors">
+                      <h3 className="font-semibold text-ink mb-1 hover:text-accent transition-colors">
                         {version.title}
                       </h3>
-                      <p className="text-sm text-slate-600 line-clamp-2">
+                      <p className="text-sm text-soft line-clamp-2">
                         {version.content.substring(0, 200)}
                         {version.content.length > 200 && '...'}
                       </p>
@@ -149,7 +149,7 @@ export function PostVersions({ postId, onClose, onRestore, onViewVersion }: Post
                     <div className="flex items-center gap-2">
                       <button
                         onClick={() => handleViewVersion(version.id)}
-                        className="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+                        className="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium text-ink bg-tint hover:bg-rule rounded-lg transition-colors"
                       >
                         <Eye size={16} />
                         View
@@ -157,7 +157,7 @@ export function PostVersions({ postId, onClose, onRestore, onViewVersion }: Post
                       <button
                         onClick={() => handleRestore(version.id)}
                         disabled={restoring === version.id}
-                        className="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium text-white bg-orange-500 hover:bg-orange-600 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium text-paper bg-accent hover:opacity-90 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         {restoring === version.id ? (
                           <>Restoring...</>

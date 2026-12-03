@@ -69,7 +69,7 @@ export function PostsPage() {
     <div className="space-y-6">
       <div className="bg-white shadow-sm rounded-lg overflow-hidden">
         <div className="px-6 py-4 border-b border-gray-200">
-          <h3 className="text-lg font-medium text-gray-900">Posts Management</h3>
+          <h3 className="text-lg font-medium text-gray-900">Content</h3>
         </div>
 
         <div className="overflow-x-auto">
@@ -77,6 +77,7 @@ export function PostsPage() {
             <thead className="bg-gray-50">
               <tr>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Title</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Type</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Category</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Created At</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Actions</th>
@@ -89,12 +90,21 @@ export function PostsPage() {
                     {item.post.title}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                    {item.post.content_type}
+                  </td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                     {item.post.category}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                     {new Date(item.post.created_at).toLocaleDateString()}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
+                    <a
+                      href={`/write/${item.post.id}`}
+                      className="mr-2 px-3 py-1 bg-gray-100 text-gray-800 rounded text-sm hover:bg-gray-200"
+                    >
+                      Edit
+                    </a>
                     <button
                       onClick={() => handleDeletePost(item.post.id.toString())}
                       className="px-3 py-1 bg-red-100 text-red-800 rounded text-sm hover:bg-red-200"

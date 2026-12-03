@@ -4,6 +4,14 @@ use crate::entity::settings;
 use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 use std::sync::Arc;
 
+/// Text form of a setting as stored in the database
+pub fn encode_setting(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
 /// Get a setting value by key
 pub async fn get_setting(
     db: &Arc<sea_orm::DatabaseConnection>,
@@ -60,7 +68,18 @@ pub async fn get_all_settings(
     let settings_models = settings::Entity::find().all(db.as_ref()).await?;
     let mut settings_map = std::collections::HashMap::new();
     for setting in settings_models {
-        settings_map.insert(setting.key.clone(), setting.value);
+        settings_map.insert(setting.key, setting.value);
     }
     Ok(settings_map)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strings_are_stored_without_json_quotes() {
+        assert_eq!(encode_setting(&serde_json::json!("My \"site\"")), "My \"site\"");
+        assert_eq!(encode_setting(&serde_json::json!(true)), "true");
+    }
 }

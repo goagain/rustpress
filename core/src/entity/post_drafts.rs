@@ -17,6 +17,9 @@ pub struct Model {
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
     pub description: Option<String>,
+    pub content_type: String,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub fields: Json,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

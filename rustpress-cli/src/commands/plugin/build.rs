@@ -35,25 +35,19 @@ pub fn build_plugin(release: &bool, output_dir: &Path) -> Result<String> {
         anyhow::bail!("Cargo build failed");
     }
 
-    // Find the built wasm file
-    let target_dir = if *release {
-        "target/wasm32-wasip2/release"
-    } else {
-        "target/wasm32-wasip2/debug"
-    };
-    let wasm_files = find_wasm_files(target_dir)?;
-
-    if wasm_files.is_empty() {
-        anyhow::bail!("No .wasm files found in target directory");
+    // Find the built wasm file by name; the directory can contain old builds
+    let profile = if *release { "release" } else { "debug" };
+    let wasm_file = Path::new("target/wasm32-wasip2")
+        .join(profile)
+        .join(format!("{}.wasm", plugin_name.replace('-', "_")));
+    if !wasm_file.exists() {
+        anyhow::bail!("{} was not created", wasm_file.display());
     }
-
-    // Assume the first wasm file is our plugin
-    let wasm_file = &wasm_files[0];
     println!("  Found plugin binary: {}", wasm_file.display());
 
     // Copy to plugin.wasm in output directory
     let plugin_wasm_path = output_dir.join("plugin.wasm");
-    fs::copy(wasm_file, &plugin_wasm_path).with_context(|| {
+    fs::copy(&wasm_file, &plugin_wasm_path).with_context(|| {
         format!(
             "Failed to copy {} to {}",
             wasm_file.display(),
@@ -99,25 +93,27 @@ fn get_plugin_name() -> Result<String> {
     Ok(name.to_string())
 }
 
-fn find_wasm_files(dir: &str) -> Result<Vec<std::path::PathBuf>> {
-    let mut wasm_files = Vec::new();
-    let target_path = Path::new(dir);
-
-    if target_path.exists() {
-        for entry in fs::read_dir(target_path)
-            .with_context(|| format!("Failed to read directory {}", dir))?
-        {
-            let entry = entry?;
-            let path = entry.path();
-            if let Some(ext) = path.extension()
-                && ext == "wasm"
-            {
-                wasm_files.push(path);
-            }
+/// Version of the plugin API in the plugin's `wit` directory, such as "1.0".
+/// The server uses it to explain why a plugin is incompatible.
+fn api_version(wit_dir: &Path) -> Result<String> {
+    for entry in fs::read_dir(wit_dir).with_context(|| "No wit directory found")? {
+        let content = fs::read_to_string(entry?.path()).unwrap_or_default();
+        if let Some(version) = parse_api_version(&content) {
+            return Ok(version);
         }
     }
+    anyhow::bail!(
+        "wit/ does not contain a versioned plugin API. Run 'cargo rustpress plugin update'"
+    )
+}
 
-    Ok(wasm_files)
+fn parse_api_version(wit: &str) -> Option<String> {
+    let version = wit
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("package rustpress:plugin@"))?
+        .trim_end_matches(';');
+    let mut parts = version.split('.');
+    Some(format!("{}.{}", parts.next()?, parts.next()?))
 }
 
 fn generate_manifest(output_dir: &Path) -> Result<()> {
@@ -171,6 +167,11 @@ fn generate_manifest(output_dir: &Path) -> Result<()> {
         toml::Value::String("plugin.wasm".to_string()),
     );
 
+    plugin_table.insert(
+        "api".to_string(),
+        toml::Value::String(api_version(Path::new("wit"))?),
+    );
+
     // Extract metadata from [package.metadata.rustpress]
     if let Some(metadata) = cargo_toml
         .get("package")
@@ -206,6 +207,11 @@ fn generate_manifest(output_dir: &Path) -> Result<()> {
             if !hook_strings.is_empty() {
                 plugin_table.insert("hooks".to_string(), toml::Value::Array(hook_strings));
             }
+        }
+
+        // Content types are copied as they are
+        if let Some(content_types) = metadata.get("content-types") {
+            manifest.insert("content_types".to_string(), content_types.clone());
         }
 
         // Permissions
@@ -268,4 +274,22 @@ fn generate_manifest(output_dir: &Path) -> Result<()> {
     );
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_api_version;
+
+    #[test]
+    fn reads_the_api_version() {
+        let wit = "/// Docs\npackage rustpress:plugin@1.12.3;\n";
+        assert_eq!(parse_api_version(wit).as_deref(), Some("1.12"));
+        assert_eq!(parse_api_version("package rustpress:plugin;"), None);
+    }
+
+    #[test]
+    fn the_embedded_api_has_a_version() {
+        let wit = include_str!("../../../../wit/world.wit");
+        assert!(parse_api_version(wit).is_some());
+    }
 }

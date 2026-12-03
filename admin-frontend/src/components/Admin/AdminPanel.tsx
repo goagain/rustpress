@@ -11,12 +11,14 @@ export function AdminPanel({ children }: AdminPanelProps) {
   const tabs = [
     { id: 'settings', label: 'Settings', path: '/settings/general' },
     { id: 'users', label: 'Users', path: '/users' },
-    { id: 'posts', label: 'Posts', path: '/posts' },
+    { id: 'posts', label: 'Content', path: '/posts' },
+    { id: 'content-types', label: 'Content types', path: '/content-types' },
     { id: 'plugins', label: 'Plugins', path: '/plugins' },
   ];
 
   const settingsSubTabs = [
     { id: 'general', label: 'General', path: 'settings/general' },
+    { id: 'appearance', label: 'Appearance', path: 'settings/appearance' },
     { id: 'openai', label: 'OpenAI', path: 'settings/openai' },
   ];
 
@@ -25,6 +27,7 @@ export function AdminPanel({ children }: AdminPanelProps) {
     if (path.includes('/settings')) return 'settings';
     if (path.includes('/users')) return 'users';
     if (path.includes('/posts')) return 'posts';
+    if (path.includes('/content-types')) return 'content-types';
     if (path.includes('/plugins')) return 'plugins';
     return 'settings';
   };
@@ -32,6 +35,7 @@ export function AdminPanel({ children }: AdminPanelProps) {
   const getActiveSubTab = () => {
     const path = location.pathname;
     if (path.includes('/settings/openai')) return 'openai';
+    if (path.includes('/settings/appearance')) return 'appearance';
     return 'general';
   };
 

@@ -3,7 +3,11 @@ import { api } from '../../../services/api';
 import type { SettingsTab, AdminSettingsTabsResponse } from '../../../types';
 import { getSettingsTabComponent } from '../Settings/SettingsTabRegistry';
 
-export function GeneralSettingsPage() {
+interface GeneralSettingsPageProps {
+  tabId?: string;
+}
+
+export function GeneralSettingsPage({ tabId = 'general' }: GeneralSettingsPageProps) {
   const [tabs, setTabs] = useState<SettingsTab[]>([]);
   const [settings, setSettings] = useState<Record<string, any>>({});
   const [loading, setLoading] = useState(false);
@@ -46,7 +50,14 @@ export function GeneralSettingsPage() {
   const handleSaveSettings = async () => {
     try {
       setSaving(true);
-      await api.updateAdminSettings({ settings });
+      setError(null);
+      // Only send this page's settings so that it cannot overwrite others
+      const keys = generalTab?.items.map((item) => item.key) ?? [];
+      await api.updateAdminSettings({
+        settings: Object.fromEntries(keys.map((key) => [key, settings[key]])),
+      });
+      // A different theme has different options
+      await loadSettingsTabs();
       alert('Settings saved successfully');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save settings');
@@ -55,7 +66,7 @@ export function GeneralSettingsPage() {
     }
   };
 
-  const generalTab = tabs.find((tab) => tab.id === 'general');
+  const generalTab = tabs.find((tab) => tab.id === tabId);
   const TabComponent = generalTab ? getSettingsTabComponent(generalTab.id) : null;
 
   if (loading) {

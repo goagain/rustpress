@@ -17,19 +17,19 @@ const README_TEMPLATE: &str = include_str!("../../../templates/README.md.tmpl");
 #[folder = "../wit/"]
 struct WitAssets;
 
-fn to_pascal_case(s: &str) -> String {
-    s.split(['_', '-'])
-        .map(|word| {
-            let mut chars = word.chars();
-            match chars.next() {
-                None => String::new(),
-                Some(first) => {
-                    first.to_uppercase().collect::<String>()
-                        + chars.as_str().to_lowercase().as_str()
-                }
-            }
-        })
-        .collect()
+/// WIT package names are lowercase words separated by hyphens
+fn to_wit_name(s: &str) -> String {
+    let name = s
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(|word| word.to_ascii_lowercase())
+        .collect::<Vec<_>>()
+        .join("-");
+    if name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        name
+    } else {
+        format!("plugin-{name}")
+    }
 }
 
 fn render_template(template_name: &str, replacements: &HashMap<&str, &str>) -> Result<String> {
@@ -76,9 +76,8 @@ pub fn create_new_plugin(plugin_name: &str) -> Result<()> {
     let mut replacements = HashMap::new();
     replacements.insert("plugin_name", plugin_name);
 
-    // Convert plugin_name to PascalCase for struct names
-    let plugin_name_pascal = to_pascal_case(plugin_name);
-    replacements.insert("plugin_name_pascal", &plugin_name_pascal);
+    let wit_name = to_wit_name(plugin_name);
+    replacements.insert("wit_name", wit_name.as_str());
 
     // Create Cargo.toml from template
     let cargo_toml_content = render_template("Cargo.toml.tmpl", &replacements)?;

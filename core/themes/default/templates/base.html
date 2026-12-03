@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="{{ site.language }}" data-scheme="{{ theme.color_scheme }}" data-font="{{ theme.body_font }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{%- set heading = page.title ~ " – " ~ site.title if page.title else site.title %}
+<title>{{ heading }}</title>
+{%- if page.description %}
+<meta name="description" content="{{ page.description }}">
+<meta property="og:description" content="{{ page.description }}">
+{%- endif %}
+<meta property="og:title" content="{{ page.title or site.title }}">
+<meta property="og:site_name" content="{{ site.title }}">
+<meta property="og:type" content="{{ "article" if post else "website" }}">
+<meta name="twitter:card" content="summary">
+{%- if site.url %}
+{%- if page.kind != "404" %}
+<link rel="canonical" href="{{ site.url }}{{ page.path }}{% if page.number > 1 %}?page={{ page.number }}{% endif %}">
+<meta property="og:url" content="{{ site.url }}{{ page.path }}">
+{%- endif %}
+<link rel="alternate" type="application/rss+xml" title="{{ site.title }}" href="/feed.xml">
+{%- endif %}
+<link rel="icon" href="{{ asset("icon.svg") }}">
+<link rel="stylesheet" href="{{ variables_url }}">
+<link rel="stylesheet" href="{{ asset("style.css") }}">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header wrap">
+  <a class="site-title" href="/"{% if page.kind == "home" %} aria-current="page"{% endif %}>{{ site.title }}</a>
+  {%- if content_types or categories %}
+  <nav aria-label="Main">
+    {%- for type in content_types %}
+    <a href="{{ type.url }}"{% if page.path == type.url %} aria-current="page"{% endif %}>{{ type.plural_label }}</a>
+    {%- endfor %}
+    {%- for category in categories[:5] %}
+    <a href="{{ category.url }}"{% if page.path == category.url %} aria-current="page"{% endif %}>{{ category.name }}</a>
+    {%- endfor %}
+  </nav>
+  {%- endif %}
+</header>
+<main id="main" class="wrap">
+{% block main %}{% endblock %}
+</main>
+<footer class="site-footer wrap">
+  <span>{{ site.title }}</span>
+  <nav aria-label="Site">
+    {%- if theme.contact_url %}
+    <a href="{{ theme.contact_url }}">Contact</a>
+    {%- endif %}
+    {%- if site.url %}
+    <a href="/feed.xml">RSS</a>
+    {%- endif %}
+    <a href="/write" rel="nofollow">Write</a>
+  </nav>
+</footer>
+</body>
+</html>

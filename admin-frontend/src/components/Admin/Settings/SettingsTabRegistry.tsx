@@ -22,6 +22,10 @@ const settingsTabComponents: SettingsTabComponent[] = [
     component: GeneralSettingsTab,
   },
   {
+    id: 'appearance',
+    component: GeneralSettingsTab,
+  },
+  {
     id: 'openai',
     component: OpenAISettingsTab,
   },

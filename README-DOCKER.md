@@ -7,8 +7,8 @@
 1. Create environment variables file (optional):
 ```bash
 # .env
-JWT_SECRET=your-secret-key-change-in-production
-ROOT_PASSWORD=changeme
+JWT_SECRET=<output of: openssl rand -hex 32>
+ROOT_PASSWORD=<at least 12 characters>
 METRICS_USERNAME=admin
 METRICS_PASSWORD=metrics_password
 ```
@@ -43,8 +43,8 @@ docker-compose logs -f postgres
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `DATABASE_URL` | ✅ | `postgres://postgres:password@postgres:5432/rustpress` | PostgreSQL connection string |
-| `JWT_SECRET` | ✅ | `your-secret-key-change-in-production` | JWT secret key for authentication tokens |
-| `ROOT_PASSWORD` | ❌ | `changeme` | Root user password (auto-generated if not set) |
+| `JWT_SECRET` | ✅ | - | JWT signing secret, at least 32 characters. Docker Compose requires it; otherwise a random one is used until restart |
+| `ROOT_PASSWORD` | ❌ | - | Root password for first startup, at least 12 characters (generated and printed once if not set) |
 | `STORAGE_DIR` | ❌ | `/app/uploads` | Directory for uploaded files |
 | `STORAGE_BASE_URL` | ❌ | `http://localhost:3000/uploads` | Base URL for accessing uploaded files |
 | `RUST_LOG` | ❌ | `info` | Log level (trace, debug, info, warn, error) |
@@ -115,7 +115,7 @@ docker pull ghcr.io/username/rustpress:1.0.0
 docker run -d \
   -p 3000:3000 \
   -e DATABASE_URL=postgres://postgres:password@postgres:5432/rustpress \
-  -e JWT_SECRET=your-secret-key \
+  -e JWT_SECRET="$(openssl rand -hex 32)" \
   ghcr.io/username/rustpress:latest
 ```
 

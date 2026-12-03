@@ -1,37 +1,36 @@
-package rustpress:plugin;
-
 interface ai {
-    record chat-message {
-        role: string,
-        content: string,
+    use types.{error};
+
+    resource chat-request {
+        constructor();
+        /// Roles are "system", "user" and "assistant"
+        add-message: func(role: string, content: string);
+        /// Uses the site's default model if not set
+        set-model: func(model: string);
+        set-max-tokens: func(value: u32);
+        /// Requires "ai:chat"
+        send: func() -> result<chat-response, error>;
     }
 
-    record chat-completion-request {
-        model: option<string>,
-        messages: list<chat-message>,
-        max-tokens: option<s64>,
+    resource chat-response {
+        content: func() -> string;
+        model: func() -> string;
+        finish-reason: func() -> string;
+        prompt-tokens: func() -> u64;
+        completion-tokens: func() -> u64;
+        total-tokens: func() -> u64;
     }
 
-    record chat-completion-choice {
-        message: chat-message,
-        finish-reason: string,
-    }
+    /// Requires "ai:list_models"
+    list-models: func() -> result<list<string>, error>;
 
-    record chat-completion-usage {
-        prompt-tokens: s64,
-        completion-tokens: s64,
-        total-tokens: s64,
+    /// One completed AI call by any plugin
+    resource token-usage {
+        plugin-id: func() -> string;
+        model: func() -> string;
+        operation: func() -> string;
+        prompt-tokens: func() -> u64;
+        completion-tokens: func() -> u64;
+        total-tokens: func() -> u64;
     }
-
-    record chat-completion-response {
-        id: string,
-        object: string,
-        created: s64,
-        model: string,
-        choices: list<chat-completion-choice>,
-        usage: chat-completion-usage,
-    }
-
-    chat-completion: func(request: chat-completion-request) -> result<chat-completion-response, string>;
-    list-models: func() -> list<string>;
 }

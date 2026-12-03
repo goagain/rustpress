@@ -3,4 +3,8 @@
 plugin_cache/
 *.rpk
 *.wasm
-.rpk_cache/
+.rpk_cache
+.env
+/
+# Compiled plugins that the compatibility tests must keep
+!/core/plugin-api-tests/*.wasm

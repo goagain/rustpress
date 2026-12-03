@@ -11,6 +11,7 @@ import type {
   AdminPluginEnableResponse,
   PluginPermissionsResponse,
   UpdatePluginPermissionsRequest,
+  ContentType,
   OpenAIApiKeyResponse,
   CreateOpenAIApiKeyRequest,
   UpdateOpenAIApiKeyRequest,
@@ -106,6 +107,12 @@ const authenticatedFetch = async (
   }
 
   return response;
+};
+
+// Message from an error response, if it has one
+const errorMessage = async (response: Response, fallback: string): Promise<string> => {
+  const data = await response.json().catch(() => null);
+  return data?.message || fallback;
 };
 
 // API methods
@@ -257,7 +264,7 @@ export const api = {
       }
     );
     if (!response.ok) {
-      throw new Error('Failed to update plugin');
+      throw new Error(await errorMessage(response, 'Failed to update plugin'));
     }
     return response.json();
   },
@@ -327,7 +334,35 @@ export const api = {
     });
 
     if (!response.ok) {
-      throw new Error('Failed to upload plugin');
+      throw new Error(await errorMessage(response, 'Failed to upload plugin'));
+    }
+  },
+
+  async getContentTypes(): Promise<ContentType[]> {
+    const response = await authenticatedFetch(`${API_BASE_URL}/content-types`);
+    if (!response.ok) {
+      throw new Error('Failed to load content types');
+    }
+    return response.json();
+  },
+
+  async saveContentType(type: ContentType): Promise<void> {
+    const response = await authenticatedFetch(
+      `${API_BASE_URL}/admin/content-types/${encodeURIComponent(type.id)}`,
+      { method: 'PUT', body: JSON.stringify(type) }
+    );
+    if (!response.ok) {
+      throw new Error(await errorMessage(response, 'Failed to save the content type'));
+    }
+  },
+
+  async deleteContentType(id: string): Promise<void> {
+    const response = await authenticatedFetch(
+      `${API_BASE_URL}/admin/content-types/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+    if (!response.ok) {
+      throw new Error(await errorMessage(response, 'Failed to delete the content type'));
     }
   },
 

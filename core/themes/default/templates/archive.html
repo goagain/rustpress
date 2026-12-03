@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% from "macros.html" import cards, ledger, pager %}
+{% block main %}
+<h1 class="page-title">{{ page.title }}</h1>
+{%- if not posts %}
+<p class="quiet">Nothing published here yet.</p>
+{%- elif posts[0].type.id == "post" %}
+{{ ledger(posts) }}
+{%- else %}
+{{ cards(posts) }}
+{%- endif %}
+{{ pager(page) }}
+{% endblock %}

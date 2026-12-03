@@ -1,53 +1,40 @@
-use log::*;
+wit_bindgen::generate!({
+    path: "wit",
+    // Export only the hooks this plugin handles
+    inline: r#"
+        package example:poetry;
+
+        world plugin {
+            include rustpress:plugin/imports@1.0.0;
+            export rustpress:plugin/filter-post-published@1.0.0;
+        }
+    "#,
+    world: "example:poetry/plugin",
+    generate_all,
+});
 
 mod logger;
 
-wit_bindgen::generate!({
-    world: "plugin-world",
-    path: "./wit",
-    pub_export_macro: true
-});
+use crate::exports::rustpress::plugin::filter_post_published::{Guest, PostDraft};
+use rand::seq::IndexedRandom;
 
-use crate::exports::rustpress::plugin::event_handler::*;
-struct PoetryPlugin;
+struct Poetry;
 
-impl Guest for PoetryPlugin {
-    fn handle_filter(event: PluginFilterEvent) -> anyhow::Result<PluginFilterEvent, String> {
-        crate::logger::init();
-
-        info!("Processing post for poetry enhancement");
-        match event {
-            PluginFilterEvent::OnPostPublishedFilter(data) => {
-                let processed_data = on_post_published(data).map_err(|e| e.to_string())?;
-                Ok(PluginFilterEvent::OnPostPublishedFilter(processed_data))
-            }
-            _ => Ok(event),
+/// Starts every new blog post with a line of a sonnet
+impl Guest for Poetry {
+    fn handle(post: &PostDraft) -> Result<(), String> {
+        logger::init();
+        if post.content_type() != "post" {
+            return Ok(());
         }
-    }
-    fn handle_action(event: PluginActionEvent) {
-        crate::logger::init();
-
-        info!("Processing action for poetry enhancement");
-        // For now, just log the event
-        match event {
-            PluginActionEvent::Unknown => {
-                // Do nothing for unknown events
-            }
-            _ => (),
-        }
+        let line = SONNET_LINES
+            .choose(&mut rand::rng())
+            .ok_or("There are no lines to choose from")?;
+        post.set_content(&format!("***{line}***<br><br>\n\n{}", post.content()));
+        Ok(())
     }
 }
-fn on_post_published(
-    mut post: OnPostPublishedData,
-) -> anyhow::Result<OnPostPublishedData, anyhow::Error> {
-    let mut rng = rand::rng();
-    let line_index = rand::Rng::random_range(&mut rng, 0..SONNET_LINES.len());
-    let poetry_line = SONNET_LINES[line_index];
-    post.content = format!("***{}***<br><br>\n\n{}", poetry_line, post.content);
 
-    Ok(post)
-}
-// Static sonnet lines
 static SONNET_LINES: &[&str] = &[
     "Shall I compare thee to a summer's day?",
     "Thou art more lovely and more temperate:",
@@ -65,4 +52,4 @@ static SONNET_LINES: &[&str] = &[
     "So long lives this, and this gives life to thee.",
 ];
 
-export!(PoetryPlugin);
+export!(Poetry);

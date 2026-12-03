@@ -1,19 +1,18 @@
-use std::sync::Arc;
+//! Logging for plugins
 
-use tracing::*;
+use crate::plugin::PluginHostState;
+use crate::plugin::rustpress::plugin::logger::{Host, Level};
+use tracing::{debug, error, info, trace, warn};
 
-use crate::plugin::host::logger::LogLevel;
-use crate::plugin::rustpress::plugin::logger::*;
-
-#[async_trait::async_trait]
-impl Host for super::super::PluginHostState {
-    async fn log(&mut self, level: LogLevel, msg: String) -> Result<(), wasmtime::Error> {
+impl Host for PluginHostState {
+    async fn log(&mut self, level: Level, message: String) -> wasmtime::Result<()> {
+        let id = &self.plugin_id;
         match level {
-            LogLevel::Trace => trace!(plugin_id = %self.plugin_id, "[{}] {}", self.plugin_id, msg),
-            LogLevel::Info => info!(plugin_id = %self.plugin_id,  "[{}] {}", self.plugin_id, msg),
-            LogLevel::Warn => warn!(plugin_id = %self.plugin_id,  "[{}] {}", self.plugin_id, msg),
-            LogLevel::Error => error!(plugin_id = %self.plugin_id, "[{}] {}", self.plugin_id, msg),
-            LogLevel::Debug => debug!(plugin_id = %self.plugin_id, "[{}] {}", self.plugin_id, msg),
+            Level::Trace => trace!(plugin_id = %id, "[{id}] {message}"),
+            Level::Debug => debug!(plugin_id = %id, "[{id}] {message}"),
+            Level::Info => info!(plugin_id = %id, "[{id}] {message}"),
+            Level::Warn => warn!(plugin_id = %id, "[{id}] {message}"),
+            Level::Error => error!(plugin_id = %id, "[{id}] {message}"),
         }
         Ok(())
     }

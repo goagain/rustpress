@@ -1,4 +1,6 @@
 pub mod admin_api;
+pub mod content_type_controller;
+pub mod error;
 pub mod page_controller;
 pub mod post_controller;
 pub mod routes;

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "macros.html" import cards, ledger, pager %}
+{% block main %}
+{%- set featured = get_posts(type=theme.featured_type | trim, limit=6) if theme.featured_type | trim else [] %}
+{%- if page.number == 1 %}
+<h1 class="headline">{{ (theme.headline | trim) or site.description or site.title }}</h1>
+{%- if featured %}
+<section aria-labelledby="featured">
+  <h2 id="featured" class="section-title">{{ featured[0].type.plural_label }}</h2>
+  {{ cards(featured) }}
+</section>
+{%- endif %}
+{%- else %}
+<h1 class="page-title">{{ site.title }}</h1>
+{%- endif %}
+{%- if posts or not featured %}
+<section aria-labelledby="writing">
+  <h2 id="writing" class="section-title">Writing</h2>
+  {%- if posts %}
+  {{ ledger(posts) }}
+  {%- else %}
+  <p class="quiet">Nothing published here yet.</p>
+  {%- endif %}
+</section>
+{%- endif %}
+{{ pager(page) }}
+{% endblock %}

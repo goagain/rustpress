@@ -7,6 +7,7 @@ use std::sync::Arc;
 mod ai;
 mod api;
 mod auth;
+mod content;
 mod dto;
 mod entity;
 mod metrics;
@@ -16,6 +17,7 @@ mod repository;
 mod rpk;
 mod seed;
 mod storage;
+mod theme;
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Initialize color-eyre for better error reporting with stack traces
@@ -40,6 +42,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .with_thread_names(false) // Hide thread names for cleaner output
         .with_env_filter(filter) // Apply log level filter
         .init();
+
+    // Refuse to start with a weak or publicly known JWT secret
+    crate::auth::JwtUtil::init_secret()?;
 
     // Initialize Prometheus metrics
     crate::metrics::init_metrics();
@@ -69,18 +74,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     // Initialize root user
     let root_user_id = init_root_user(&user_repository).await;
-
-    // Print root password for testing (only if it was auto-generated)
-    if let Ok(password) = std::env::var("ROOT_PASSWORD") {
-        tracing::info!(
-            "🔑 Root user password (from ROOT_PASSWORD env var): {}",
-            password
-        );
-    } else if root_user_id.is_some() {
-        tracing::info!(
-            "🔑 Root user password was auto-generated. Set ROOT_PASSWORD env var to override."
-        );
-    }
 
     // Initialize sample post (if no posts exist and root user exists)
     if let Some(user_id) = root_user_id {
@@ -221,8 +214,14 @@ async fn init_root_user<UR: UserRepository>(user_repository: &UR) -> Option<i64>
 
     // Read password from environment variable, or generate random password if not set
     let (password, is_password_from_env) = match std::env::var("ROOT_PASSWORD") {
-        Ok(pwd) => (pwd, true),
-        Err(_) => {
+        Ok(pwd) if !pwd.is_empty() => {
+            assert!(
+                pwd.len() >= 12,
+                "ROOT_PASSWORD must be at least 12 characters"
+            );
+            (pwd, true)
+        }
+        _ => {
             // Generate random password (32 characters, using two UUIDs concatenated and removing hyphens)
             let random_password = Uuid::new_v4().to_string() + &Uuid::new_v4().to_string();
             (random_password.replace("-", ""), false)
@@ -294,6 +293,8 @@ async fn init_sample_post<PR: PostRepository>(post_repository: &PR, author_id: i
         category: sample_post.category.clone(),
         author_id,
         description: sample_post.description.clone(),
+        content_type: crate::content::POST.to_string(),
+        fields: serde_json::json!({}),
     };
 
     match post_repository.create(create_request).await {

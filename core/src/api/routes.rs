@@ -1,5 +1,6 @@
 use crate::api::admin_api;
-use crate::api::page_controller::{serve_admin_spa, serve_spa};
+use crate::api::content_type_controller::get_content_types;
+use crate::api::page_controller::*;
 use crate::api::post_controller::{ApiDoc, *};
 use crate::api::upload_controller::*;
 use crate::api::user_controller::*;
@@ -99,6 +100,7 @@ pub fn create_router<
                 .put(update_user::<PR, UR, SB>)
                 .delete(delete_user::<PR, UR, SB>),
         )
+        .route("/api/content-types", get(get_content_types::<PR, UR, SB>))
         // Upload API
         // POST /api/upload/image - Upload image
         .route("/api/upload/image", post(upload_image::<PR, UR, SB>))
@@ -149,17 +151,31 @@ pub fn create_router<
         .route("/admin/*path", get(serve_admin_spa))
         // Serve uploaded files
         // GET /uploads/* - Serve uploaded files
-        .nest_service("/uploads", ServeDir::new("uploads"))
+        .nest_service(
+            "/uploads",
+            tower::ServiceBuilder::new()
+                .layer(middleware::from_fn(upload_security_headers))
+                .service(ServeDir::new("uploads")),
+        )
         // Swagger UI
         .merge(SwaggerUi::new("/swagger-ui").url("/api-doc/openapi.json", ApiDoc::openapi()))
         // Serve main frontend static files (only assets directory)
         // This ensures static assets (JS, CSS) are served, but SPA routes fall through to fallback
         .nest_service("/assets", ServeDir::new("frontend/dist/assets"))
-        // SPA fallback - serve index.html for all non-API routes
-        // This must be last so API routes take precedence
-        // When user visits /posts/123, this handler will return index.html
-        // and the frontend React Router will handle the routing
-        .fallback(serve_spa)
+        // Writing app (React)
+        .route("/login", get(serve_spa))
+        .route("/write", get(serve_spa))
+        .route("/write/*path", get(serve_spa))
+        // Public pages, rendered by the active theme
+        .route("/", get(home_page::<PR, UR, SB>))
+        .route("/category/:slug", get(category_page::<PR, UR, SB>))
+        .route("/:type", get(archive_page::<PR, UR, SB>))
+        .route("/:type/:id", get(entry_page::<PR, UR, SB>))
+        .route("/feed.xml", get(feed::<PR, UR, SB>))
+        .route("/sitemap.xml", get(sitemap::<PR, UR, SB>))
+        .route("/theme/variables.css", get(theme_variables::<PR, UR, SB>))
+        .route("/theme/assets/*path", get(theme_asset::<PR, UR, SB>))
+        .fallback(not_found_page::<PR, UR, SB>)
         .layer(
             CorsLayer::new()
                 .allow_origin(AllowOrigin::any())

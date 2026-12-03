@@ -1,13 +1,11 @@
-package rustpress:plugin;
-
 interface logger {
-    enum log-level {
+    enum level {
         trace,
         debug,
         info,
         warn,
-        error
+        error,
     }
 
-    log: func(lvl: log-level, msg: string);
+    log: func(level: level, message: string);
 }

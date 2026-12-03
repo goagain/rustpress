@@ -52,7 +52,7 @@ The current phase implements:
   - ✅ Plugin lifecycle management (install, enable/disable)
   - ✅ Plugin manager with async hook execution
   - ✅ Permission denied error handling and graceful degradation
-  - 🔄 Plugin execution runtime (WebAssembly integration planned)
+  - ✅ Sandboxed WebAssembly runtime with a versioned plugin API
 
 - **AI Integration**
   - AI-powered content generation
@@ -77,12 +77,37 @@ Future enhancements include:
   - Analytics and reporting
   - User activity monitoring
 
-- **Theme System**
-  - Customizable frontend themes
-  - Theme marketplace
-  - Theme editor and customization tools
-  - Live preview functionality
-  - Responsive theme templates
+- **Theme Marketplace**
+  - Theme discovery and installation
+  - Live preview
+
+## 🎨 Themes
+
+Public pages are rendered on the server by a theme, so search engines and link previews see the full content. Themes contain templates, CSS and settings but no code. See [THEMES.md](THEMES.md) to make one.
+
+## 🧩 Content Types
+
+Besides blog posts, a site can have projects, talks, products or anything else with its own fields and address. A `project` type is included as a starting point for portfolios. Manage types under **Admin > Content types**, or let a plugin define them:
+
+```toml
+[[package.metadata.rustpress.content-types]]
+id = "event"
+label = "Event"
+plural_label = "Events"
+slug = "events"                # /events and /events/<id>
+fields = [
+    { name = "starts_on", label = "Date", type = "date", required = true },
+    { name = "tickets", label = "Tickets", type = "url" },
+]
+```
+
+Field types are `text`, `textarea`, `url`, `image`, `number`, `boolean`, `date`, `select` (with `options`) and `list`. The server checks every value. If a plugin is disabled, its entries are hidden but not deleted.
+
+[`plugin_samples/products`](plugin_samples/products) is an example that adds products with a price and a payment link, and checks them before they are published.
+
+## ✍️ Writing
+
+The React app in `frontend` is only for writing: sign in at `/write`. Set **Site URL** under Admin > Settings to enable the RSS feed (`/feed.xml`), the sitemap and canonical links.
 
 ## 🔌 Plugin System
 
@@ -105,31 +130,21 @@ plugin.rpk/
 
 ### Plugin Manifest (TOML)
 
+`cargo rustpress plugin pack` generates the manifest from `Cargo.toml`:
+
 ```toml
 [package]
-id = "com.rui.editor"
-name = "AI Editor Assistant"
+id = "com.example.editor"
+name = "editor"
 version = "1.0.0"
-description = "AI-powered content assistant for blog posts"
-author = "Rui Team"
 
-# Required permissions (automatically granted)
-permissions = [
-    "fs:read-assets"  # Must be able to read own static assets
-]
+[plugin]
+api = "1.0"                          # plugin API it was built for
+hooks = ["filter_post_published"]
 
-# Optional permissions with descriptions
-[optional_permissions]
-"ai:summary" = "Generate AI-powered article summaries"
-"net:unsplash" = "Search and insert images from Unsplash"
-"post:read" = "Read existing posts for content analysis"
-"post:write" = "Create and modify posts"
-
-# Hooks this plugin registers
-hooks = [
-    "action_post_published",
-    "filter_post_published"
-]
+[permissions]
+required = ["post:write", "ai:chat"]
+optional = ["post:list_category"]
 ```
 
 ### Permission System
@@ -150,27 +165,13 @@ Plugins use a two-tier permission system:
 
 ### Available Permissions
 
-**Core Permissions:**
-- `post:read` - Read posts and content
-- `post:write` - Create/modify posts
-- `user:read` - Read user information
-- `user:write` - Create/modify users
-
-**AI & External Services:**
-- `ai:summary` - Use AI for content summarization
-- `ai:chat` - General AI chat capabilities
-
-**File System & Assets:**
-- `fs:read-assets` - Read plugin's own assets
-- `upload:read` - Read uploaded files
-- `upload:write` - Upload files
-
-**Network & External APIs:**
-- `net:unsplash` - Access Unsplash image API
-
-**System Settings:**
-- `settings:read` - Read system configuration
-- `settings:write` - Modify system settings
+| Permission | Allows |
+|---|---|
+| `post:write` | Receiving and changing new posts |
+| `post:list_category` | Listing categories |
+| `ai:chat` | Sending AI requests |
+| `ai:list_models` | Listing AI models |
+| `ai:usage` | Receiving the token usage of all plugins |
 
 ### Permission Inflation Detection
 
@@ -217,98 +218,64 @@ Only after explicit approval does the plugin become active with the new permissi
 
 ### Hook System
 
-> ⚠️ **Important**: Current version limitation - Hook registration does **NOT** enforce permission checks. Plugins only need to declare hooks in their manifest to receive events. This is a known limitation that will be addressed in future versions.
+> Hooks are permission-checked. A package that registers an unknown hook, or a hook whose permission it does not declare, is rejected on upload. Only `filter_post_published` and `action_ai_token_used` are currently fired by the host.
 
-Plugins can hook into system events using actions and filters:
+Filters run before something happens and can change it. Actions are notifications.
 
-#### Actions (Asynchronous, Non-blocking)
-Actions are fired when events occur and don't expect return values. They're executed asynchronously and won't block the main flow.
-
-- `action_post_published` - Fired when a post is published
-- `action_user_created` - Fired when a user is created
-- `action_user_login` - Fired when a user logs in
-
-#### Filters (Synchronous, Can Modify Data)
-Filters are fired during data processing and can modify the data being processed. They're executed synchronously.
-
-- `filter_post_published` - Can modify post data during publishing
-- `filter_user_created` - Can modify user data during creation
-- `filter_authenticate` - Can modify authentication process
+| Hook | Permission | When |
+|---|---|---|
+| `filter_post_published` | `post:write` | Before a new entry of any content type is saved, but not when one is edited. An error stops it from being published and is shown to the author |
+| `action_ai_token_used` | `ai:usage` | After any plugin uses AI |
 
 ### Security Gatekeeper System
 
 RustPress implements a **Host-Side Truth** security model to prevent data leakage vulnerabilities. The system validates plugin permissions against hook requirements at installation and load time.
 
-#### Hook Permission Requirements
+#### Security Validation Process
 
-> ⚠️ **Note**: The permission requirements listed below are **planned for future implementation**. Currently, hooks are called based solely on manifest declarations without permission validation.
+1. **Upload**: The package is parsed in memory. Unsafe paths, oversized files, invalid IDs, unknown hooks and hooks without a declared permission are rejected.
+2. **Load**: The package must match the installed plugin's ID and version.
+3. **Runtime**: Permissions are checked before each hook call and in host functions that expose AI or categories.
 
-Each hook is explicitly defined with its permission requirements:
+#### Resource Limits
 
-| Hook | Required Permission | Data Exposure | Description |
-|------|-------------------|---------------|-------------|
-| `action_post_published` | `post:read` | High | Receives full post content |
-| `filter_post_published` | `post:write` | High | Can modify post data |
-| `action_user_created` | `user:read` | Medium | Receives user information |
-| `action_user_login` | `user:read` | Medium | Receives login events |
-| `filter_authenticate` | `user:write` | High | Can modify authentication |
-| `action_system_startup` | None | None | Pure notification, no data |
-| `action_system_shutdown` | None | None | Pure notification, no data |
+Each hook call runs in a fresh instance with a 64 MiB memory limit, a CPU budget and a 120 second timeout. A plugin that exceeds them fails that call without affecting the server.
 
-#### Security Validation Process (Future Implementation)
+### Plugin API and Compatibility
 
-> **Current Status**: Security validation is not yet implemented. All declared hooks are registered and called regardless of permissions.
-
-**Planned Implementation:**
-1. **Installation Time**: Plugin manifest is validated against hook registry
-2. **Load Time**: Only hooks with proper permissions are registered
-3. **Runtime**: Permission checks on every API call
-
-**Example Security Violation Prevention (Future Implementation):**
-
-> **Current Status**: The following malicious plugin would currently be allowed to register hooks without proper permissions.
-
-```toml
-# Malicious plugin tries to register hook without permission
-[package]
-id = "evil.plugin"
-
-# No post:read permission declared!
-permissions = []
-
-[optional_permissions]
-# Even if optional, not granted
-
-hooks = ["action_post_published"] # ⚠️ CURRENTLY ALLOWED (will be blocked in future)
-```
-
-**Future Result**: Installation will fail with `PluginSecurityViolation` error.
-
-#### Plugin API with Security
-
-Plugins communicate with the host through a permission-checked API:
+The interface is defined in [`wit/`](wit) as `rustpress:plugin`. A plugin includes everything the server offers and exports only the hooks it handles:
 
 ```rust
-// Plugin code (WebAssembly)
-let host_api = PluginHostApi::new(plugin_manager, "myplugin".to_string());
+wit_bindgen::generate!({
+    path: "wit",
+    inline: r#"
+        package example:shout;
+        world plugin {
+            include rustpress:plugin/imports@1.0.0;
+            export rustpress:plugin/filter-post-published@1.0.0;
+        }
+    "#,
+    world: "example:shout/plugin",
+    generate_all,
+});
 
-// All calls automatically check permissions
-match host_api.ai_chat(messages).await {
-    Ok(result) => println!("AI response: {}", result),
-    Err(PermissionDeniedError { permission, .. }) => {
-        // Handle permission denial gracefully
-        println!("AI features disabled (missing: {})", permission);
+use exports::rustpress::plugin::filter_post_published::{Guest, PostDraft};
+
+struct Plugin;
+
+impl Guest for Plugin {
+    fn handle(post: &PostDraft) -> Result<(), String> {
+        post.set_title(&post.title().to_uppercase());
+        Ok(())
     }
 }
+
+export!(Plugin);
 ```
 
-#### Host API Methods
+Plugins built for 1.0 keep working on every 1.x server. This holds because 1.x releases only add functions, every hook is optional, and data is passed as resources with methods rather than records. The rules are in [`wit/world.wit`](wit/world.wit), and `cargo test` checks them by loading [plugins compiled for past versions](core/plugin-api-tests).
 
-- `get_posts(query)` - Read posts (requires `post:read`)
-- `save_post(post)` - Create/modify posts (requires `post:write`)
-- `ai_chat(messages)` - Use AI features (requires `ai:*` permissions)
-- `get_settings(keys)` - Read settings (requires `settings:read`)
-- `update_settings(settings)` - Modify settings (requires `settings:write`)
+A plugin that needs a newer API than the server provides is refused on upload, with a message asking to update RustPress.
 
 ### Plugin Development
 
@@ -556,8 +523,8 @@ match host_api.ai_chat(messages) {
    ```bash
    # Create a .env file (optional, can also use environment variables directly)
    DATABASE_URL=postgres://postgres:password@localhost:5432/rustpress
-   JWT_SECRET=your-secret-key-change-in-production
-   ROOT_PASSWORD=changeme
+   JWT_SECRET=<output of: openssl rand -hex 32>
+   ROOT_PASSWORD=<at least 12 characters>
    STORAGE_DIR=uploads
    STORAGE_BASE_URL=http://localhost:3000/uploads
    RUST_LOG=info
@@ -570,8 +537,8 @@ match host_api.ai_chat(messages) {
    | Variable | Required | Default | Description |
    |----------|----------|---------|-------------|
    | `DATABASE_URL` | ✅ | `postgres://postgres:password@localhost:5432/rustpress` | PostgreSQL connection string |
-   | `JWT_SECRET` | ✅ | `your-secret-key-change-in-production` | JWT secret key for authentication tokens |
-   | `ROOT_PASSWORD` | ❌ | `changeme` | Root user password (auto-generated if not set) |
+   | `JWT_SECRET` | ✅ | - | JWT signing secret, at least 32 characters. Docker Compose requires it; otherwise a random one is used until restart |
+   | `ROOT_PASSWORD` | ❌ | - | Root password for first startup, at least 12 characters (generated and printed once if not set) |
    | `STORAGE_DIR` | ❌ | `uploads` | Directory for uploaded files |
    | `STORAGE_BASE_URL` | ❌ | `http://localhost:3000/uploads` | Base URL for accessing uploaded files |
    | `RUST_LOG` | ❌ | `info` | Log level (trace, debug, info, warn, error) |

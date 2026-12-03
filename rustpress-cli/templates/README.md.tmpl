@@ -1,26 +1,18 @@
 # {{plugin_name}}
 
-A Rustpress Wasm plugin.
+A RustPress plugin.
 
-## Development
+## Build
 
-1. Build the plugin:
-   ```bash
-   cargo build --target wasm32-wasip2 --release
-   ```
+```bash
+rustup target add wasm32-wasip2
+cargo rustpress plugin pack --release
+```
 
-2. Install to your Rustpress instance:
-   ```bash
-   # Copy the .rpk file to your plugins directory
-   cp target/wasm32-wasip2/release/{{plugin_name}}.rpk ~/rustpress/plugins/
-   ```
+Then upload `{{plugin_name}}.rpk` under **Admin > Plugins** and enable it.
 
-3. Restart your Rustpress server to load the plugin.
+## Plugin API
 
-## Plugin Features
+The interface is in `wit/`. A plugin keeps working on every later 1.x release of the plugin API.
 
-This plugin implements the `Guest` trait and provides an `on_post_published` hook.
-
-## License
-
-MIT
+To use functions from a newer API version, run `cargo rustpress plugin update` and change the version numbers in `src/lib.rs`. The plugin then needs a server with at least that version.

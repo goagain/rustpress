@@ -1,0 +1,99 @@
+//! Uses every function of plugin API 1.0. See ../README.md before changing this.
+
+wit_bindgen::generate!({
+    path: "wit",
+    // Export only the hooks this plugin handles
+    inline: r#"
+        package example:fixture;
+
+        world plugin {
+            include rustpress:plugin/imports@1.0.0;
+            export rustpress:plugin/filter-post-published@1.0.0;
+            export rustpress:plugin/action-ai-token-used@1.0.0;
+        }
+    "#,
+    world: "example:fixture/plugin",
+    generate_all,
+});
+
+use exports::rustpress::plugin::{action_ai_token_used, filter_post_published};
+use rustpress::plugin::ai::{self, ChatRequest, ChatResponse, TokenUsage};
+use rustpress::plugin::logger::{Level, log};
+use rustpress::plugin::posts::{self, PostDraft};
+use rustpress::plugin::{metrics, permissions};
+
+struct Fixture;
+
+impl filter_post_published::Guest for Fixture {
+    fn handle(post: &PostDraft) -> Result<(), String> {
+        for level in [Level::Trace, Level::Debug, Level::Info, Level::Warn, Level::Error] {
+            log(level, "fixture");
+        }
+        if post.title() == "reject" {
+            return Err("rejected by fixture".to_string());
+        }
+
+        let categories = match posts::list_categories() {
+            Ok(names) => names.join(","),
+            Err(e) => e.code,
+        };
+        let models = match ai::list_models() {
+            Ok(names) => names.join(","),
+            Err(e) => e.code,
+        };
+        let request = ChatRequest::new();
+        request.add_message("user", "hello");
+        request.set_model("model");
+        request.set_max_tokens(10);
+        let chat = match request.send() {
+            Ok(response) => describe(&response),
+            Err(e) => e.code,
+        };
+        let report = format!(
+            "author={} write={} chat={} categories={categories} models={models} send={chat} type={}",
+            post.author_id(),
+            permissions::granted("post:write"),
+            permissions::granted("ai:chat"),
+            post.content_type(),
+        );
+
+        post.set_title(&format!("{}!", post.title()));
+        post.set_content(&format!("{}\n{report}", post.content()));
+        post.set_category(Some(&post.category().unwrap_or("none".to_string())));
+        if post.set_field("stars", Some("not json")).is_ok() {
+            return Err("invalid JSON was accepted".to_string());
+        }
+        post.set_field("copy", post.get_field("stars").as_deref()).map_err(|e| e.message)?;
+        post.set_field("old", None).map_err(|e| e.message)?;
+        post.set_description(post.description().map(|d| d.to_uppercase()).as_deref());
+        Ok(())
+    }
+}
+
+fn describe(response: &ChatResponse) -> String {
+    format!(
+        "{} {} {} {} {} {}",
+        response.content(),
+        response.model(),
+        response.finish_reason(),
+        response.prompt_tokens(),
+        response.completion_tokens(),
+        response.total_tokens()
+    )
+}
+
+impl action_ai_token_used::Guest for Fixture {
+    fn handle(usage: &TokenUsage) {
+        let labels = [
+            ("plugin".to_string(), usage.plugin_id()),
+            ("model".to_string(), usage.model()),
+            ("operation".to_string(), usage.operation()),
+        ];
+        let tokens = usage.prompt_tokens() + usage.completion_tokens();
+        metrics::counter_add("tokens_total", tokens as f64, &labels).unwrap();
+        metrics::gauge_set("last_total", usage.total_tokens() as f64, &labels).unwrap();
+        metrics::histogram_observe("tokens", tokens as f64, &labels).unwrap();
+    }
+}
+
+export!(Fixture);

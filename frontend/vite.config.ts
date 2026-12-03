@@ -38,6 +38,11 @@ export default defineConfig({
         target: 'http://localhost:3000',
         changeOrigin: true,
       },
+      // Pages rendered by the theme
+      '^/(?!write|login|src/|node_modules/|@|assets/|index\\.html)': {
+        target: 'http://localhost:3000',
+        changeOrigin: true,
+      },
     },
   },
   // @ts-ignore - Vitest types

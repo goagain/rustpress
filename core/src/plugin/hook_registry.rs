@@ -25,73 +25,26 @@ impl HookRegistry {
         // === Content-Related Hooks ===
         // These hooks carry sensitive post content data
         map.insert(
-            "post_published_filter".into(),
+            "filter_post_published".into(),
             HookDef {
-                name: "post_published_filter",
-                required_perm: Some("post:write"), // Must be able to read posts to receive content
-                description: "Triggered after a post is published (receives full post content)",
+                name: "filter_post_published",
+                required_perm: Some("post:write"),
+                description: "Called before a new post is saved, and can change it",
             },
         );
 
+        // === AI Hooks ===
         map.insert(
-            "list_categories".into(),
+            "action_ai_token_used".into(),
             HookDef {
-                name: "list_categories",
-                required_perm: Some("post:list_category"), // Must be able to list categories
-                description: "Allows listing of all categories with their post counts",
+                name: "action_ai_token_used",
+                required_perm: Some("ai:usage"),
+                description: "Triggered after any plugin uses AI (receives token usage)",
             },
         );
 
-        // === User-Related Hooks ===
-        // These hooks carry user data
-        map.insert(
-            "action_user_created".into(),
-            HookDef {
-                name: "action_user_created",
-                required_perm: Some("user:read"), // Must be able to read users
-                description: "Triggered when a new user is created",
-            },
-        );
-
-        map.insert(
-            "action_user_login".into(),
-            HookDef {
-                name: "action_user_login",
-                required_perm: Some("user:read"), // Must be able to read users
-                description: "Triggered when a user logs in",
-            },
-        );
-
-        map.insert(
-            "filter_authenticate".into(),
-            HookDef {
-                name: "filter_authenticate",
-                required_perm: Some("user:write"), // Must be able to modify user data
-                description: "Allows modification of authentication process",
-            },
-        );
-
-        // === System Hooks (No sensitive data) ===
-        // These are pure notification hooks without sensitive data
-        map.insert(
-            "action_system_startup".into(),
-            HookDef {
-                name: "action_system_startup",
-                required_perm: None, // No sensitive data, no permission required
-                description: "Triggered when the system starts up",
-            },
-        );
-
-        map.insert(
-            "action_system_shutdown".into(),
-            HookDef {
-                name: "action_system_shutdown",
-                required_perm: None, // No sensitive data, no permission required
-                description: "Triggered when the system shuts down",
-            },
-        );
-
-        // === Future hooks can be added here ===
+        // To add a hook, add an interface to wit/hooks.wit, export it from the
+        // plugin-host world, and call it from PluginRegistry.
 
         map
     }
