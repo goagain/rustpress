@@ -1,16 +1,18 @@
 import { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { api } from '../../services/api';
 import type {
   AdminPluginListResponse,
 } from '../../types';
 import { pluginTitle } from '../../types';
+import { MarketplacePackages } from './MarketplacePage';
 import { PluginPermissionsModal } from './PluginPermissionsModal';
 
 export function PluginsPage() {
-  const navigate = useNavigate();
-  const [plugins, setPlugins] = useState<AdminPluginListResponse[]>([]);
+  const [plugins, setPlugins] = useState<AdminPluginListResponse[] | null>(null);
   const [loading, setLoading] = useState(false);
+  // Increased to load the marketplace again after a change in the installed plugins
+  const [marketplaceVersion, setMarketplaceVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [permissionsModal, setPermissionsModal] = useState<{
     isOpen: boolean;
@@ -78,6 +80,7 @@ export function PluginsPage() {
       setLoading(true);
       await api.uninstallPlugin(pluginId);
       await loadPlugins();
+      setMarketplaceVersion((version) => version + 1);
     } catch (err) {
       alert(`Failed to uninstall plugin: ${err instanceof Error ? err.message : 'Unknown error'}`);
     } finally {
@@ -97,28 +100,6 @@ export function PluginsPage() {
   const handlePermissionsUpdated = () => {
     loadPlugins();
   };
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-8">
-        <div className="text-gray-500">Loading plugins...</div>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="bg-red-50 border border-red-200 rounded-md p-4">
-        <div className="text-red-800">Error: {error}</div>
-        <button
-          onClick={loadPlugins}
-          className="mt-2 px-3 py-1 bg-red-600 text-white rounded hover:bg-red-700"
-        >
-          Retry
-        </button>
-      </div>
-    );
-  }
 
   const handleUploadPlugin = () => {
     const input = document.createElement('input');
@@ -143,6 +124,7 @@ export function PluginsPage() {
 
       await api.uploadPlugin(formData);
       await loadPlugins();
+      setMarketplaceVersion((version) => version + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to upload plugin');
     } finally {
@@ -151,119 +133,104 @@ export function PluginsPage() {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="bg-white shadow-sm rounded-lg overflow-hidden">
-        <div className="px-6 py-4 border-b border-gray-200">
-          <div className="flex items-center justify-between">
-            <h3 className="text-lg font-medium text-gray-900">Plugins Management</h3>
-            <div className="flex space-x-3">
-              <button
-                onClick={() => navigate('/marketplace')}
-                className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
-              >
-                Browse Marketplace
-              </button>
-              <button
-                onClick={handleUploadPlugin}
-                className="px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2"
-              >
-                Upload Plugin
-              </button>
-            </div>
-          </div>
+    <div className="space-y-10">
+      <section>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-lg font-medium text-gray-900">Installed plugins</h2>
+          <button
+            onClick={handleUploadPlugin}
+            disabled={loading}
+            className="px-4 py-2 rounded-md bg-white border border-gray-300 text-gray-700 text-sm font-medium hover:bg-gray-50 disabled:opacity-50"
+          >
+            Upload plugin
+          </button>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-gray-200">
-            <thead className="bg-gray-50">
-              <tr>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Name</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Version</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Description</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Permissions</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="bg-white divide-y divide-gray-200">
-              {plugins.map((plugin) => (
-                <tr key={plugin.id}>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    {pluginTitle(plugin)}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {plugin.version}
-                  </td>
-                  <td className="px-6 py-4 text-sm text-gray-500">
-                    {plugin.description}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    {plugin.status === 'pending_review' ? (
-                      <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-800">
-                        Pending Review
-                      </span>
-                    ) : plugin.enabled ? (
-                      <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-green-100 text-green-800">
-                        Enabled
-                      </span>
-                    ) : (
-                      <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-gray-100 text-gray-800">
-                        Disabled
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
+        {error && (
+          <div role="alert" className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 rounded">
+            {error}
+            <button onClick={loadPlugins} className="ml-3 font-medium underline">
+              Reload
+            </button>
+          </div>
+        )}
+        {!plugins && !error && <p className="text-gray-500">Loading…</p>}
+        {plugins?.length === 0 && (
+          <p className="text-gray-500">
+            No plugins are installed. Install one from the marketplace below, or upload a .rpk file.
+          </p>
+        )}
+
+        <ul className="grid gap-4 md:grid-cols-2">
+          {plugins?.map((plugin) => (
+            <li key={plugin.id} className="flex flex-col bg-white rounded-lg shadow p-5">
+              <div className="flex items-start justify-between gap-3">
+                <h3 className="text-lg font-medium text-gray-900">{pluginTitle(plugin)}</h3>
+                <PluginStatus plugin={plugin} />
+              </div>
+              <p className="text-sm text-gray-500">{plugin.version}</p>
+              <p className="mt-3 text-gray-700">{plugin.description}</p>
+              <div className="mt-auto pt-4 flex flex-wrap gap-2 text-sm">
+                {plugin.status === 'pending_review' ? (
+                  <button
+                    onClick={() => handleManagePermissions(plugin)}
+                    className="px-3 py-1.5 rounded bg-yellow-100 text-yellow-900 hover:bg-yellow-200"
+                  >
+                    Review permissions
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => handleTogglePlugin(plugin.id, !plugin.enabled)}
+                    disabled={loading}
+                    className={`px-3 py-1.5 rounded disabled:opacity-50 ${
+                      plugin.enabled
+                        ? 'bg-gray-100 text-gray-800 hover:bg-gray-200'
+                        : 'bg-orange-600 text-white hover:bg-orange-700'
+                    }`}
+                  >
+                    {plugin.enabled ? 'Disable' : 'Enable'}
+                  </button>
+                )}
+                {plugin.manifest?.settings?.length > 0 && (
+                  <Link
+                    to={`/plugins/${encodeURIComponent(plugin.plugin_id)}/settings`}
+                    className="px-3 py-1.5 rounded bg-gray-100 text-gray-800 hover:bg-gray-200"
+                  >
+                    Settings
+                  </Link>
+                )}
+                {plugin.status !== 'pending_review' && (
+                  <>
                     <button
                       onClick={() => handleManagePermissions(plugin)}
-                      className="px-3 py-1 bg-blue-100 text-blue-800 hover:bg-blue-200 rounded text-xs"
+                      className="px-3 py-1.5 rounded bg-gray-100 text-gray-800 hover:bg-gray-200"
                     >
-                      Manage
+                      Permissions
                     </button>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm font-medium space-x-2">
-                    {plugin.manifest?.settings?.length > 0 && (
-                      <Link
-                        to={`/plugins/${encodeURIComponent(plugin.plugin_id)}/settings`}
-                        className="px-3 py-1 bg-gray-100 text-gray-800 hover:bg-gray-200 rounded text-xs"
-                      >
-                        Settings
-                      </Link>
-                    )}
-                    {plugin.status === 'pending_review' ? (
-                      <button
-                        onClick={() => handleManagePermissions(plugin)}
-                        className="px-3 py-1 bg-yellow-100 text-yellow-800 hover:bg-yellow-200 rounded text-xs"
-                      >
-                        Review Permissions
-                      </button>
-                    ) : (
-                      <>
-                        <button
-                          onClick={() => handleTogglePlugin(plugin.id, !plugin.enabled)}
-                          className={`px-3 py-1 rounded text-xs ${
-                            plugin.enabled
-                              ? 'bg-red-100 text-red-800 hover:bg-red-200'
-                              : 'bg-green-100 text-green-800 hover:bg-green-200'
-                          }`}
-                        >
-                          {plugin.enabled ? 'Disable' : 'Enable'}
-                        </button>
-                        <button
-                          onClick={() => handleUninstallPlugin(plugin.id, plugin.name)}
-                          className="px-3 py-1 bg-red-600 text-white hover:bg-red-700 rounded text-xs"
-                          disabled={loading}
-                        >
-                          Uninstall
-                        </button>
-                      </>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+                    <button
+                      onClick={() => handleUninstallPlugin(plugin.id, pluginTitle(plugin))}
+                      disabled={loading}
+                      className="px-3 py-1.5 rounded text-red-700 hover:bg-red-50 disabled:opacity-50"
+                    >
+                      Uninstall
+                    </button>
+                  </>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section>
+        <h2 className="mb-4 text-lg font-medium text-gray-900">From the marketplace</h2>
+        <MarketplacePackages
+          key={marketplaceVersion}
+          kind="plugin"
+          onlyNew
+          onInstalled={loadPlugins}
+        />
+      </section>
 
       <PluginPermissionsModal
         pluginId={permissionsModal.pluginId}
@@ -275,4 +242,14 @@ export function PluginsPage() {
       />
     </div>
   );
+}
+
+function PluginStatus({ plugin }: { plugin: AdminPluginListResponse }) {
+  const [label, color] =
+    plugin.status === 'pending_review'
+      ? ['Needs review', 'bg-yellow-100 text-yellow-800']
+      : plugin.enabled
+        ? ['Enabled', 'bg-green-100 text-green-800']
+        : ['Disabled', 'bg-gray-100 text-gray-800'];
+  return <span className={`shrink-0 px-2 py-1 rounded text-xs font-medium ${color}`}>{label}</span>;
 }

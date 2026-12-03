@@ -122,7 +122,7 @@ The React app in `frontend` is only for writing: sign in at `/write`. Set **Site
 
 ## 🖼️ Media
 
-Uploaded files are stored on the server. The plugin [S3 Storage](plugin_samples/s3) stores them in Amazon S3, Cloudflare R2 or another compatible service instead, and the browser sends them there directly. **Admin > Media** tests the connection, moves existing files, and switches to another CDN. Entries always use `/uploads/<name>`, so they never have to be edited for this.
+Uploaded files are stored on the server. The plugin [S3 Storage](https://github.com/rustpress/s3-storage) stores them in Amazon S3, Cloudflare R2 or another compatible service instead, and the browser sends them there directly. **Admin > Media** tests the connection, moves existing files, and switches to another CDN. Entries always use `/uploads/<name>`, so they never have to be edited for this.
 
 HTML, SVG and other files that can contain scripts cannot be uploaded.
 

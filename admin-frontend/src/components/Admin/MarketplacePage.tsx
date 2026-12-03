@@ -32,8 +32,15 @@ const MANAGE = {
 const formatSize = (bytes: number) =>
   bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
-export function MarketplacePage() {
-  const [kind, setKind] = useState<MarketplaceListing['kind']>('plugin');
+interface PackagesProps {
+  kind: MarketplaceListing['kind'];
+  /** Leave out packages that are installed and up to date */
+  onlyNew?: boolean;
+  onInstalled?: () => void;
+}
+
+/** Plugins or themes from the marketplace */
+export function MarketplacePackages({ kind, onlyNew, onInstalled }: PackagesProps) {
   const [packages, setPackages] = useState<MarketplaceListing[] | null>(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -59,6 +66,7 @@ export function MarketplacePage() {
     try {
       const outcome = await api.installFromMarketplace(item);
       setDone({ item, outcome });
+      onInstalled?.();
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to install');
@@ -67,8 +75,54 @@ export function MarketplacePage() {
     }
   };
 
-  const shown = packages?.filter((item) => item.kind === kind) ?? [];
+  const shown = packages?.filter((item) => item.kind === kind && !(onlyNew && item.installed && !item.action)) ?? [];
 
+  return (
+    <div>
+      {error && (
+        <div role="alert" className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 rounded">
+          {error}
+          {!packages && (
+            <button onClick={load} className="ml-3 font-medium underline">
+              Try again
+            </button>
+          )}
+        </div>
+      )}
+      {done && (
+        <div role="status" className="mb-4 p-3 bg-green-50 border border-green-200 text-green-800 rounded">
+          {done.item.name} {OUTCOMES[done.outcome][done.item.kind]}{' '}
+          {!onlyNew && (
+            <Link to={MANAGE[done.item.kind].path} className="font-medium underline">
+              {MANAGE[done.item.kind].label}
+            </Link>
+          )}
+        </div>
+      )}
+
+      {!packages && !error && <p className="text-gray-500">Loading…</p>}
+      {packages && shown.length === 0 && (
+        <p className="text-gray-500">
+          {onlyNew ? `There are no other ${kind}s in the marketplace.` : `There are no ${kind}s in the marketplace yet.`}
+        </p>
+      )}
+      <ul className="grid gap-4 md:grid-cols-2">
+        {shown.map((item) => (
+          <Card
+            key={item.id}
+            item={item}
+            busy={busy === `${item.kind}/${item.id}`}
+            disabled={busy !== ''}
+            onInstall={() => install(item)}
+          />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function MarketplacePage() {
+  const [kind, setKind] = useState<MarketplaceListing['kind']>('plugin');
   return (
     <div>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
@@ -98,40 +152,7 @@ export function MarketplacePage() {
         </a>
       </div>
 
-      {error && (
-        <div role="alert" className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 rounded">
-          {error}
-          {!packages && (
-            <button onClick={load} className="ml-3 font-medium underline">
-              Try again
-            </button>
-          )}
-        </div>
-      )}
-      {done && (
-        <div role="status" className="mb-4 p-3 bg-green-50 border border-green-200 text-green-800 rounded">
-          {done.item.name} {OUTCOMES[done.outcome][done.item.kind]}{' '}
-          <Link to={MANAGE[done.item.kind].path} className="font-medium underline">
-            {MANAGE[done.item.kind].label}
-          </Link>
-        </div>
-      )}
-
-      {!packages && !error && <p className="text-gray-500">Loading…</p>}
-      {packages && shown.length === 0 && (
-        <p className="text-gray-500">There are no {kind}s in the marketplace yet.</p>
-      )}
-      <ul className="grid gap-4 md:grid-cols-2">
-        {shown.map((item) => (
-          <Card
-            key={item.id}
-            item={item}
-            busy={busy === `${item.kind}/${item.id}`}
-            disabled={busy !== ''}
-            onInstall={() => install(item)}
-          />
-        ))}
-      </ul>
+      <MarketplacePackages key={kind} kind={kind} />
     </div>
   );
 }
