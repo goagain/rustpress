@@ -7,6 +7,7 @@
 use crate::api::error::ApiError;
 use crate::api::oauth_controller::site_origin;
 use crate::api::post_controller::{ExtendedAppState, create_post, delete_post, update_post};
+use crate::api::upload_controller::MAX_FILE_SIZE;
 use crate::auth::api_token::{self, Scope};
 use crate::auth::middleware::{CurrentUser, bearer_token};
 use crate::content::{self, ContentType};
@@ -14,6 +15,7 @@ use crate::dto::{CreatePostRequest, Post, SaveDraftRequest, UpdatePostRequest};
 use crate::repository::{PostRepository, UserRepository};
 use crate::storage::StorageBackend;
 use crate::theme::view::entry_url;
+use crate::upload_ticket;
 use axum::{
     Json,
     body::Bytes,
@@ -44,7 +46,8 @@ const UNSUPPORTED_VERSION: i32 = -32022;
 const INSTRUCTIONS: &str = "Manage the posts and other entries of this website. \
 Content is Markdown. Entries have a content type with its own fields: call list_content_types \
 before using a type other than \"post\". create_entry and update_entry change the public website \
-immediately. Use save_draft if the person wants to review the text first.";
+immediately. Use save_draft if the person wants to review the text first. To use an image file, \
+call prepare_image_upload and send the file to the address it returns.";
 
 struct RpcError {
     status: StatusCode,
@@ -297,17 +300,19 @@ enum Tool {
     CreateEntry,
     UpdateEntry,
     SaveDraft,
+    PrepareImageUpload,
     DeleteEntry,
 }
 
 impl Tool {
-    const ALL: [Tool; 7] = [
+    const ALL: [Tool; 8] = [
         Tool::ListContentTypes,
         Tool::ListEntries,
         Tool::GetEntry,
         Tool::CreateEntry,
         Tool::UpdateEntry,
         Tool::SaveDraft,
+        Tool::PrepareImageUpload,
         Tool::DeleteEntry,
     ];
 
@@ -319,6 +324,7 @@ impl Tool {
             Tool::CreateEntry => "create_entry",
             Tool::UpdateEntry => "update_entry",
             Tool::SaveDraft => "save_draft",
+            Tool::PrepareImageUpload => "prepare_image_upload",
             Tool::DeleteEntry => "delete_entry",
         }
     }
@@ -330,6 +336,7 @@ impl Tool {
     fn scope(self) -> Scope {
         match self {
             Tool::DeleteEntry => Scope::PostsDelete,
+            Tool::PrepareImageUpload => Scope::MediaWrite,
             _ => Scope::PostsWrite,
         }
     }
@@ -342,6 +349,7 @@ impl Tool {
             Tool::CreateEntry => "Publish an entry",
             Tool::UpdateEntry => "Edit a published entry",
             Tool::SaveDraft => "Save a draft",
+            Tool::PrepareImageUpload => "Upload an image",
             Tool::DeleteEntry => "Delete an entry",
         }
     }
@@ -366,6 +374,11 @@ impl Tool {
                 "Save a new entry as a draft that the person can review, edit and publish in the \
                  editor. It is not public. There is one draft for each content type."
             }
+            Tool::PrepareImageUpload => {
+                "Get an address that accepts one image file, for example with curl. Send the file \
+                 as the body of a PUT request. The answer contains the url to use in Markdown or \
+                 in an image field. The image is public to anyone who knows that url."
+            }
             Tool::DeleteEntry => "Remove an entry from the website.",
         }
     }
@@ -378,7 +391,7 @@ impl Tool {
         let fields = json!({ "type": "object", "description": "Values of the fields that the content type defines, by field name" });
         let content_type = json!({ "type": "string", "description": "ID of the content type. The default is \"post\"" });
         match self {
-            Tool::ListContentTypes => (json!({}), &[]),
+            Tool::ListContentTypes | Tool::PrepareImageUpload => (json!({}), &[]),
             Tool::ListEntries => (
                 json!({
                     "content_type": { "type": "string", "description": "Only entries of this type" },
@@ -447,7 +460,7 @@ impl Tool {
             "title": self.title(),
             "readOnlyHint": reads,
             "destructiveHint": destructive,
-            "idempotentHint": self != Tool::CreateEntry,
+            "idempotentHint": !matches!(self, Tool::CreateEntry | Tool::PrepareImageUpload),
             "openWorldHint": false,
         })
     }
@@ -482,6 +495,10 @@ struct ListArguments {
     limit: Option<usize>,
     offset: Option<usize>,
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoArguments {}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -583,6 +600,10 @@ impl<PR: PostRepository, UR: UserRepository, SB: StorageBackend> Site<PR, UR, SB
             Tool::CreateEntry => self.create(parse(arguments)?).await,
             Tool::UpdateEntry => self.update(parse(arguments)?).await,
             Tool::SaveDraft => self.save_draft(parse(arguments)?).await,
+            Tool::PrepareImageUpload => {
+                let NoArguments {} = parse(arguments)?;
+                self.prepare_image_upload()
+            }
             Tool::DeleteEntry => {
                 let IdArguments { id } = parse(arguments)?;
                 let entry = self.find(id).await?;
@@ -739,6 +760,24 @@ impl<PR: PostRepository, UR: UserRepository, SB: StorageBackend> Site<PR, UR, SB
         .map_err(|e| e.message().to_string())?;
         let entry = self.find(entry.id).await?;
         Ok(json!({ "updated": self.summary(&entry, &self.types().await?) }))
+    }
+
+    fn prepare_image_upload(&self) -> Result<Value, String> {
+        let ticket = self
+            .state
+            .upload_tickets
+            .issue(self.user.id)
+            .ok_or("Too many uploads were prepared but not used. Try again in ten minutes")?;
+        let url = format!("{}/api/upload/once/{ticket}", self.origin);
+        Ok(json!({
+            "method": "PUT",
+            "upload_url": url,
+            "example": format!("curl --upload-file image.png {url}"),
+            "formats": ["PNG", "JPEG", "GIF", "WebP", "AVIF"],
+            "max_bytes": MAX_FILE_SIZE,
+            "expires_in_seconds": upload_ticket::LIFETIME.as_secs(),
+            "uses": 1,
+        }))
     }
 
     async fn save_draft(&self, arguments: DraftArguments) -> Result<Value, String> {

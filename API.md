@@ -98,6 +98,13 @@ The assistant opens your site, where you sign in and approve the access. Assista
 | `create_entry` | Publish an entry. It is public immediately |
 | `update_entry` | Change an entry. The old version is kept in its history |
 | `save_draft` | Save a draft to review in the editor. An existing draft is only overwritten if the assistant asks for it explicitly |
+| `prepare_image_upload` | Get an address for one image. Needs `media:write`, which is requested separately |
 | `delete_entry` | Delete an entry. Needs `posts:delete`, which is requested separately |
 
-Images cannot be uploaded with MCP. Entries can use images that are already online.
+An assistant cannot send a file through a tool. `prepare_image_upload` returns an `upload_url` on your site instead, and the assistant sends the file there:
+
+```bash
+curl --upload-file image.png https://example.com/api/upload/once/<ticket>
+```
+
+The answer contains the `url` of the image, for use in Markdown or in an image field. The address works once, within ten minutes and without a token. This needs an assistant that can run commands or send requests, such as Claude Code. Others can use images that are already online.

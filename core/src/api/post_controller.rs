@@ -42,6 +42,7 @@ pub struct ExtendedAppState<
     pub plugin_registry: Arc<crate::plugin::registry::PluginRegistry>,
     pub themes: Arc<crate::theme::ThemeManager>,
     pub marketplace: crate::marketplace::Marketplace,
+    pub upload_tickets: crate::upload_ticket::UploadTickets,
 }
 
 impl<PR: PostRepository, UR: UserRepository, SB: crate::storage::StorageBackend>
@@ -60,6 +61,7 @@ impl<PR: PostRepository, UR: UserRepository, SB: crate::storage::StorageBackend>
             plugin_registry,
             themes: Arc::new(crate::theme::ThemeManager::new("themes")),
             marketplace: crate::marketplace::Marketplace::from_env(),
+            upload_tickets: Default::default(),
         }
     }
 }
