@@ -15,6 +15,7 @@ import type {
   InstallOutcome,
   MarketplaceListing,
   MediaBatch,
+  MediaFilePage,
   MediaOverview,
   PluginSetting,
   ThemeInfo,
@@ -377,6 +378,26 @@ export const api = {
       throw new Error(await errorMessage(response, 'Failed to load the media storage'));
     }
     return response.json();
+  },
+
+  async getMediaFiles(page: number, unused: boolean): Promise<MediaFilePage> {
+    const response = await authenticatedFetch(
+      `${API_BASE_URL}/admin/media/files?page=${page}&unused=${unused}`
+    );
+    if (!response.ok) {
+      throw new Error(await errorMessage(response, 'Failed to load the files'));
+    }
+    return response.json();
+  },
+
+  async deleteMediaFile(name: string): Promise<void> {
+    const response = await authenticatedFetch(
+      `${API_BASE_URL}/admin/media/files/${encodeURIComponent(name)}`,
+      { method: 'DELETE' }
+    );
+    if (!response.ok) {
+      throw new Error(await errorMessage(response, 'Failed to delete the file'));
+    }
   },
 
   async testMediaStore(): Promise<string> {

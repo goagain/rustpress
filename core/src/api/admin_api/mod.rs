@@ -122,12 +122,19 @@ pub fn create_admin_router<
         // POST /api/admin/media/test      - Check the plugin that stores files
         // POST /api/admin/media/move      - Move local files to the plugin
         // POST /api/admin/media/addresses - Use a changed public address
+        // GET    /api/admin/media/files       - List files and where they are used
+        // DELETE /api/admin/media/files/:name - Delete a file everywhere
         .route("/media", get(get_media::<PR, UR, SB>))
         .route("/media/test", post(test_media_store::<PR, UR, SB>))
         .route("/media/move", post(move_media::<PR, UR, SB>))
         .route(
             "/media/addresses",
             post(update_media_addresses::<PR, UR, SB>),
+        )
+        .route("/media/files", get(list_media_files::<PR, UR, SB>))
+        .route(
+            "/media/files/{name}",
+            delete(delete_media_file::<PR, UR, SB>),
         )
         // Plugin settings
         // GET /api/admin/plugins/:id/settings - Settings without secrets

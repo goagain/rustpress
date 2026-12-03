@@ -9,18 +9,19 @@
 //! or the server does when it already has the data. An address is used only after
 //! the file was found there.
 
-use crate::entity::media_files;
+use crate::entity::{media_files, post_drafts, posts, settings};
+use crate::plugin::loaded_plugin::LoadedPlugin;
 use crate::plugin::registry::PluginRegistry;
-use crate::storage::StorageBackend;
+use crate::storage::{StorageBackend, StoredFile};
 use bytes::{Bytes, BytesMut};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use reqwest::{Client, Response, StatusCode};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait, PaginatorTrait,
     QueryFilter, QuerySelect, Set,
 };
 use serde::Serialize;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 use url::{Host, Url};
@@ -116,6 +117,14 @@ pub struct MediaUpload {
     pub public_url: String,
 }
 
+/// A file that a plugin chooses how to delete
+#[derive(Debug, Clone, Default)]
+pub struct MediaDeletion {
+    pub name: String,
+    pub url: String,
+    pub headers: BTreeMap<String, String>,
+}
+
 /// A destination that was checked
 struct Target {
     plugin_id: String,
@@ -206,6 +215,19 @@ pub async fn external_url(db: &DatabaseConnection, name: &str) -> Result<Option<
     Ok(file.filter(|f| f.uploaded).map(|f| f.url))
 }
 
+/// Plugins can only choose addresses on servers that the administrator entered
+fn check_url(plugin: &LoadedPlugin, what: &str, url: &str) -> Result<Url, MediaError> {
+    Url::parse(url)
+        .ok()
+        .filter(|url| plugin.settings.allows(url))
+        .ok_or_else(|| {
+            // The address can contain a signature, so it is not shown
+            MediaError::Store(format!(
+                "The plugin chose {what} that is not on a server from its settings"
+            ))
+        })
+}
+
 /// Ask the plugin where a file goes
 async fn find_target(
     plugins: &PluginRegistry,
@@ -227,19 +249,8 @@ async fn find_target(
         .store_media(&plugin, upload)
         .await
         .map_err(|e| MediaError::Store(format!("{e:#}")))?;
-    let check = |what: &str, url: &str| {
-        Url::parse(url)
-            .ok()
-            .filter(|url| plugin.settings.allows(url))
-            .ok_or_else(|| {
-                // The address can contain a signature, so it is not shown
-                MediaError::Store(format!(
-                    "The plugin chose {what} that is not on a server from its settings"
-                ))
-            })
-    };
-    let upload_url = check("an upload address", &upload.url)?;
-    let public_url = check("a public address", &upload.public_url)?;
+    let upload_url = check_url(&plugin, "an upload address", &upload.url)?;
+    let public_url = check_url(&plugin, "a public address", &upload.public_url)?;
     let is_local = match public_url.host() {
         Some(Host::Ipv4(ip)) => ip.is_loopback(),
         Some(Host::Ipv6(ip)) => ip.is_loopback(),
@@ -310,15 +321,17 @@ async fn send(target: &Target, content_type: &str, data: Bytes) -> Result<(), Me
         .send()
         .await
         .map_err(|e| MediaError::Store(format!("Could not store the file: {}", describe(&e))))?;
-    let status = response.status();
-    if status.is_success() {
+    if response.status().is_success() {
         return Ok(());
     }
+    Err(refusal("The storage server refused the file", response).await)
+}
+
+async fn refusal(what: &str, response: Response) -> MediaError {
+    let status = response.status();
     let body = read_body(response, 64 * 1024).await.unwrap_or_default();
     let reason = explain(&body).unwrap_or_default();
-    Err(MediaError::Store(format!(
-        "The storage server refused the file: {status} {reason}"
-    )))
+    MediaError::Store(format!("{what}: {status} {reason}").trim_end().to_string())
 }
 
 /// What is found at a public address
@@ -577,11 +590,11 @@ pub struct LocalFiles {
     pub bytes: u64,
 }
 
-/// Names and sizes of files that no plugin stores, in alphabetical order
+/// Files that no plugin stores, in alphabetical order
 async fn local_files(
     db: &DatabaseConnection,
     storage: &impl StorageBackend,
-) -> Result<Vec<(String, u64)>, MediaError> {
+) -> Result<Vec<StoredFile>, MediaError> {
     let external: HashSet<String> = media_files::Entity::find()
         .filter(media_files::Column::Uploaded.eq(true))
         .select_only()
@@ -593,8 +606,8 @@ async fn local_files(
         .into_iter()
         .collect();
     let mut files = storage.list_files().await.map_err(internal)?;
-    files.retain(|(name, _)| type_of(name).is_some() && !external.contains(name));
-    files.sort();
+    files.retain(|file| type_of(&file.name).is_some() && !external.contains(&file.name));
+    files.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(files)
 }
 
@@ -605,7 +618,7 @@ pub async fn count_local(
     let files = local_files(db, storage).await?;
     Ok(LocalFiles {
         count: files.len(),
-        bytes: files.iter().map(|(_, size)| size).sum(),
+        bytes: files.iter().map(|file| file.size).sum(),
     })
 }
 
@@ -712,12 +725,12 @@ pub async fn move_files(
     after: Option<String>,
 ) -> Result<BatchResult, MediaError> {
     let mut files = local_files(db, storage).await?;
-    files.retain(|(name, _)| after.as_ref().is_none_or(|after| name > after));
+    files.retain(|file| after.as_ref().is_none_or(|after| file.name > *after));
     let mut batch = Batch::new();
     let count = files.len();
-    for (i, (name, _)) in files.iter().enumerate() {
-        let result = move_file(db, plugins, storage, name).await;
-        if batch.add(name, result, i + 1 == count)? {
+    for (i, file) in files.iter().enumerate() {
+        let result = move_file(db, plugins, storage, &file.name).await;
+        if batch.add(&file.name, result, i + 1 == count)? {
             break;
         }
     }
@@ -756,9 +769,224 @@ pub async fn update_addresses(
     Ok(batch.result)
 }
 
+// ---- List and delete ----
+
+/// Where a file is used
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Use {
+    pub title: String,
+    /// Empty for drafts of new entries and for the site settings
+    pub post_id: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MediaFile {
+    pub name: String,
+    pub url: String,
+    pub is_image: bool,
+    pub size: u64,
+    pub created_at: DateTime<Utc>,
+    /// Whether a plugin stores the file
+    pub external: bool,
+    pub used_in: Vec<Use>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MediaPage {
+    pub files: Vec<MediaFile>,
+    /// Number of files on all pages
+    pub total: usize,
+}
+
+const FILES_PER_PAGE: usize = 24;
+
+/// Find the names of uploaded files in a text
+fn names_in(text: &str) -> HashSet<String> {
+    text.split("/uploads/")
+        .skip(1)
+        .filter_map(|rest| {
+            let end = rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || "-_.%".contains(c)))
+                .unwrap_or(rest.len());
+            // A sentence can end after the address
+            let name = rest[..end].trim_end_matches('.');
+            let name = percent_encoding::percent_decode_str(name).decode_utf8().ok()?;
+            (!name.is_empty()).then(|| name.into_owned())
+        })
+        .collect()
+}
+
+/// Find where files are used: in entries, their drafts and the site settings.
+/// Deleted entries and old versions are not included.
+async fn find_uses(db: &DatabaseConnection) -> Result<HashMap<String, Vec<Use>>, MediaError> {
+    let mut uses: HashMap<String, Vec<Use>> = HashMap::new();
+    let mut add = |text: String, place: Use| {
+        for name in names_in(&text) {
+            let places = uses.entry(name).or_default();
+            if !places.contains(&place) {
+                places.push(place.clone());
+            }
+        }
+    };
+    let entries = posts::Entity::find()
+        .filter(posts::Column::DeletedAt.is_null())
+        .all(db)
+        .await
+        .map_err(internal)?;
+    for post in entries {
+        let text = format!("{}\n{}", post.content, post.fields);
+        add(text, Use { title: post.title, post_id: Some(post.id) });
+    }
+    for draft in post_drafts::Entity::find().all(db).await.map_err(internal)? {
+        let text = format!("{}\n{}", draft.content, draft.fields);
+        let title = format!("{} (draft)", draft.title);
+        add(text, Use { title, post_id: draft.post_id });
+    }
+    for setting in settings::Entity::find().all(db).await.map_err(internal)? {
+        let title = "Site settings".to_string();
+        add(setting.value, Use { title, post_id: None });
+    }
+    Ok(uses)
+}
+
+/// List uploaded files, the newest first. Pages start at 1.
+pub async fn list(
+    db: &DatabaseConnection,
+    storage: &impl StorageBackend,
+    page: usize,
+    only_unused: bool,
+) -> Result<MediaPage, MediaError> {
+    let mut uses = find_uses(db).await?;
+    let mut file = |name: String, size: u64, created_at: DateTime<Utc>, external: bool| MediaFile {
+        url: format!("/uploads/{name}"),
+        is_image: type_of(&name).is_some_and(|(extension, _)| is_image(extension)),
+        used_in: uses.remove(&name).unwrap_or_default(),
+        name,
+        size,
+        created_at,
+        external,
+    };
+    let mut files: Vec<MediaFile> = media_files::Entity::find()
+        .filter(media_files::Column::Uploaded.eq(true))
+        .all(db)
+        .await
+        .map_err(internal)?
+        .into_iter()
+        .map(|f| file(f.name, f.size as u64, f.created_at.to_utc(), true))
+        .collect();
+    for f in local_files(db, storage).await? {
+        files.push(file(f.name, f.size, f.modified.into(), false));
+    }
+    files.retain(|file| !only_unused || file.used_in.is_empty());
+    files.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(a.name.cmp(&b.name)));
+    let total = files.len();
+    let start = page.saturating_sub(1).saturating_mul(FILES_PER_PAGE);
+    Ok(MediaPage {
+        files: files.into_iter().skip(start).take(FILES_PER_PAGE).collect(),
+        total,
+    })
+}
+
+/// Delete a file everywhere, including the copy that stays on this server after a
+/// file was moved. Nothing is forgotten until the external storage has deleted it,
+/// so this can be repeated after an error.
+pub async fn delete(
+    db: &DatabaseConnection,
+    plugins: &PluginRegistry,
+    storage: &impl StorageBackend,
+    name: &str,
+) -> Result<(), MediaError> {
+    let external = media_files::Entity::find_by_id(name)
+        .filter(media_files::Column::Uploaded.eq(true))
+        .one(db)
+        .await
+        .map_err(internal)?;
+    // Only names from the list are used as paths
+    let files = storage.list_files().await.map_err(internal)?;
+    let is_local = type_of(name).is_some() && files.iter().any(|file| file.name == name);
+    if external.is_none() && !is_local {
+        return Err(MediaError::Refused("This file does not exist".to_string()));
+    }
+    if let Some(file) = &external {
+        delete_externally(plugins, file).await?;
+    }
+    if is_local {
+        storage.delete_file(name).await.map_err(internal)?;
+    }
+    if external.is_some() {
+        media_files::Entity::delete_by_id(name)
+            .exec(db)
+            .await
+            .map_err(internal)?;
+    }
+    Ok(())
+}
+
+async fn delete_externally(
+    plugins: &PluginRegistry,
+    file: &media_files::Model,
+) -> Result<(), MediaError> {
+    let plugin = plugins
+        .ready_media_store()
+        .await
+        .filter(|plugin| plugin.plugin_id == file.plugin_id)
+        .ok_or_else(|| {
+            MediaError::Refused(format!(
+                "The plugin {} stores this file. Enable it and fill in its settings first",
+                file.plugin_id
+            ))
+        })?;
+    if !plugin.registered_hooks.iter().any(|hook| hook == "delete_media") {
+        return Err(MediaError::Refused(
+            "The installed version of the plugin cannot delete files. Update it first".to_string(),
+        ));
+    }
+    // Storage servers also report success for files that do not exist. With other
+    // settings, the file would therefore stay there and be forgotten here.
+    let target = find_target(plugins, &file.name, &file.content_type, file.size as u64).await?;
+    if target.public_url.as_str() != file.url {
+        return Err(MediaError::Refused(
+            "The settings of the plugin were changed after this file was stored. Choose \
+             \"Use the new public address\" first"
+                .to_string(),
+        ));
+    }
+
+    let deletion = MediaDeletion {
+        name: file.name.clone(),
+        ..Default::default()
+    };
+    let deletion = plugins
+        .delete_media(&plugin, deletion)
+        .await
+        .map_err(|e| MediaError::Store(format!("{e:#}")))?;
+    let mut request = CLIENT.delete(check_url(&plugin, "an address", &deletion.url)?);
+    for (name, value) in &deletion.headers {
+        request = request.header(name, value);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|e| MediaError::Store(format!("Could not delete the file: {}", describe(&e))))?;
+    let status = response.status();
+    if status.is_success() || status == StatusCode::NOT_FOUND {
+        return Ok(());
+    }
+    Err(refusal("The storage server did not delete the file", response).await)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_used_files() {
+        let text = r#"![a](/uploads/a-1.png) <img src="https://x.example/uploads/b.jpg?w=1">
+            {"cover":"/uploads/c.webp"} See /uploads/d.pdf. /uploads/e%20f.zip /uploads/ /other/g.png"#;
+        let mut names: Vec<String> = names_in(text).into_iter().collect();
+        names.sort();
+        assert_eq!(names, ["a-1.png", "b.jpg", "c.webp", "d.pdf", "e f.zip"]);
+    }
 
     #[test]
     fn accepts_images_by_content() {

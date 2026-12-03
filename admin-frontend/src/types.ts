@@ -141,6 +141,24 @@ export interface PluginSetting {
   is_set: boolean;
 }
 
+export interface MediaFile {
+  name: string;
+  url: string;
+  is_image: boolean;
+  size: number;
+  created_at: string;
+  /** Whether a plugin stores the file */
+  external: boolean;
+  /** Entries have an ID, site settings and drafts of new entries do not */
+  used_in: { title: string; post_id: number | null }[];
+}
+
+export interface MediaFilePage {
+  files: MediaFile[];
+  /** Number of files on all pages */
+  total: number;
+}
+
 export interface MediaOverview {
   /** The plugin that stores new files, if one is enabled */
   store: { plugin_id: string; missing: string[] } | null;

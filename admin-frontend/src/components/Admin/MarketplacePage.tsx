@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../services/api';
 import type { InstallOutcome, MarketplaceListing } from '../../types';
+import { formatSize } from './format';
 
 const PERMISSIONS: Record<string, string> = {
   'post:write': 'Read and change new entries before they are published',
@@ -28,9 +29,6 @@ const MANAGE = {
   plugin: { path: '/plugins', label: 'Go to Plugins' },
   theme: { path: '/themes', label: 'Go to Themes' },
 };
-
-const formatSize = (bytes: number) =>
-  bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
 interface PackagesProps {
   kind: MarketplaceListing['kind'];

@@ -31,11 +31,12 @@ wasmtime::component::bindgen!({
         "rustpress:plugin/ai.chat-response": crate::dto::ChatCompletionResponse,
         "rustpress:plugin/ai.token-usage": TokenUsage,
         "rustpress:plugin/media.media-upload": crate::media::MediaUpload,
+        "rustpress:plugin/media.media-deletion": crate::media::MediaDeletion,
     },
 });
 
 /// Plugin API provided by this server. Must match the version in `wit/world.wit`.
-pub const API_VERSION: (u32, u32) = (1, 1);
+pub const API_VERSION: (u32, u32) = (1, 2);
 
 /// Maximum size of a plugin's linear memory.
 const MAX_MEMORY_BYTES: usize = 64 * 1024 * 1024;

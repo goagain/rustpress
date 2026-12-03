@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { api } from '../../services/api';
 import { pluginTitle } from '../../types';
 import type { MediaBatch, MediaFailure, MediaOverview } from '../../types';
+import { formatSize } from './format';
+import { MediaFiles } from './MediaFiles';
 
 const primaryClass =
   'px-4 py-2 rounded-md bg-orange-600 text-white text-sm font-medium hover:bg-orange-700 disabled:opacity-50';
@@ -11,9 +13,6 @@ const secondaryClass =
 
 const files = (count: number) => (count === 1 ? '1 file' : `${count} files`);
 
-const formatSize = (bytes: number) =>
-  bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-
 export function MediaPage() {
   const [media, setMedia] = useState<MediaOverview | null>(null);
   const [pluginName, setPluginName] = useState('');
@@ -21,6 +20,8 @@ export function MediaPage() {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [failed, setFailed] = useState<MediaFailure[]>([]);
+  // Increased to load the list of files again
+  const [filesVersion, setFilesVersion] = useState(0);
   const left = useRef(false);
 
   const load = useCallback(async () => {
@@ -50,6 +51,7 @@ export function MediaPage() {
       setError(err instanceof Error ? err.message : 'Something went wrong');
     } finally {
       await load().catch(() => {});
+      setFilesVersion((version) => version + 1);
       setBusy(false);
     }
   };
@@ -146,7 +148,7 @@ export function MediaPage() {
       </section>
 
       <section className="bg-white rounded-lg shadow p-6">
-        <h2 className="text-lg font-medium text-gray-900">Existing files</h2>
+        <h2 className="text-lg font-medium text-gray-900">Where files are</h2>
         <p className="mt-1 text-sm text-gray-600">
           {files(local.count)} ({formatSize(local.bytes)}) only on this server, {files(external)} in the
           external storage. The addresses in your entries stay the same when files are moved.
@@ -192,6 +194,8 @@ export function MediaPage() {
           </div>
         )}
       </section>
+
+      <MediaFiles key={filesVersion} onChange={() => load().catch(() => {})} />
     </div>
   );
 }

@@ -1,8 +1,8 @@
 //! Uploads for plugins that store files
 
-use crate::media::MediaUpload;
+use crate::media::{MediaDeletion, MediaUpload};
 use crate::plugin::PluginHostState;
-use crate::plugin::rustpress::plugin::media::{Host, HostMediaUpload};
+use crate::plugin::rustpress::plugin::media::{Host, HostMediaDeletion, HostMediaUpload};
 use wasmtime::Result;
 use wasmtime::component::Resource;
 
@@ -56,6 +56,37 @@ impl HostMediaUpload for PluginHostState {
     }
 
     async fn drop(&mut self, this: Resource<MediaUpload>) -> Result<()> {
+        self.table.delete(this)?;
+        Ok(())
+    }
+}
+
+impl HostMediaDeletion for PluginHostState {
+    async fn name(&mut self, this: Resource<MediaDeletion>) -> Result<String> {
+        Ok(self.table.get(&this)?.name.clone())
+    }
+
+    async fn set_url(&mut self, this: Resource<MediaDeletion>, url: String) -> Result<()> {
+        check_length(&url)?;
+        self.table.get_mut(&this)?.url = url;
+        Ok(())
+    }
+
+    async fn set_header(
+        &mut self,
+        this: Resource<MediaDeletion>,
+        name: String,
+        value: String,
+    ) -> Result<()> {
+        check_length(&name)?;
+        check_length(&value)?;
+        let deletion = self.table.get_mut(&this)?;
+        wasmtime::ensure!(deletion.headers.len() < MAX_HEADERS, "too many headers");
+        deletion.headers.insert(name, value);
+        Ok(())
+    }
+
+    async fn drop(&mut self, this: Resource<MediaDeletion>) -> Result<()> {
         self.table.delete(this)?;
         Ok(())
     }
