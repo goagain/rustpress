@@ -2,14 +2,23 @@
 //! 
 //! Handles image upload requests and delegates to storage backend
 
+use crate::api::error::ApiError;
+use crate::api::post_controller::ExtendedAppState;
+use crate::auth::middleware::find_active_user;
+use crate::repository::{PostRepository, UserRepository};
 use crate::storage::StorageBackend;
 use axum::{
-    extract::{Extension, Multipart, State},
+    body::Body,
+    extract::{Extension, Multipart, Path, State},
     http::StatusCode,
     response::Json,
 };
+use futures::StreamExt;
 use serde::Serialize;
 use std::sync::Arc;
+
+/// Largest image in bytes
+pub const MAX_FILE_SIZE: usize = 10 * 1024 * 1024;
 
 /// Upload response DTO
 #[derive(Debug, Serialize)]
@@ -92,8 +101,6 @@ where
             .map_err(|_| StatusCode::BAD_REQUEST)?
             .to_vec();
 
-        // Validate file size (max 10MB)
-        const MAX_FILE_SIZE: usize = 10 * 1024 * 1024; // 10MB
         if file_data.len() > MAX_FILE_SIZE {
             return Err(StatusCode::PAYLOAD_TOO_LARGE);
         }
@@ -119,9 +126,83 @@ where
     Err(StatusCode::BAD_REQUEST)
 }
 
+/// Read a body that should have at most `limit` bytes. Some more are received and
+/// dropped, because clients that are still sending would not see the answer.
+async fn read_body(body: Body, limit: usize) -> Result<Vec<u8>, ApiError> {
+    let mut data = Vec::new();
+    let mut size = 0;
+    let mut chunks = body.into_data_stream();
+    while let Some(chunk) = chunks.next().await {
+        let chunk = chunk.map_err(|_| ApiError::bad_request("The file was not sent completely"))?;
+        size += chunk.len();
+        if size <= limit {
+            data.extend_from_slice(&chunk);
+        } else if size > limit + 2 * MAX_FILE_SIZE {
+            break;
+        }
+    }
+    if size > limit {
+        return Err(ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!("The file is larger than {} MB", limit / 1024 / 1024),
+        ));
+    }
+    Ok(data)
+}
+
+/// PUT /api/upload/once/:ticket accepts one image as the body. The ticket takes
+/// the place of a token, see [`crate::upload_ticket`].
+pub async fn upload_with_ticket<PR: PostRepository, UR: UserRepository, SB: StorageBackend>(
+    State(state): State<Arc<ExtendedAppState<PR, UR, SB>>>,
+    Path(ticket): Path<String>,
+    body: Body,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    // Checked before the file is kept in memory, because anyone can send a request
+    let user = match state.upload_tickets.redeem(&ticket) {
+        Some(user_id) => find_active_user(&state.db, user_id)
+            .await
+            .map_err(ApiError::internal)?,
+        None => None,
+    };
+    let Some(user) = user else {
+        let _ = read_body(body, 0).await;
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "This address was already used or has expired. Ask for a new one",
+        ));
+    };
+
+    let data = read_body(body, MAX_FILE_SIZE).await?;
+    let (extension, content_type) = detect_image(&data).ok_or_else(|| {
+        ApiError::new(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "The file is not a PNG, JPEG, GIF, WebP or AVIF image",
+        )
+    })?;
+    let url = state
+        .storage
+        .upload_file(
+            data,
+            format!("image.{extension}"),
+            content_type.to_string(),
+        )
+        .await
+        .map_err(ApiError::internal)?;
+    tracing::info!("{} uploaded {url}", user.username);
+    Ok(Json(serde_json::json!({ "url": url })))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::detect_image;
+    use super::*;
+
+    #[tokio::test]
+    async fn bodies_are_limited() {
+        let read = |size: usize, limit| read_body(Body::from(vec![1; size]), limit);
+        assert_eq!(read(10, 10).await.unwrap().len(), 10);
+        assert!(read(11, 10).await.is_err());
+        assert!(read(0, 0).await.unwrap().is_empty());
+    }
 
     #[test]
     fn accepts_images_by_content() {

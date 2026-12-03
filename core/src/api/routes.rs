@@ -76,6 +76,11 @@ pub fn create_router<
             "/.well-known/oauth-protected-resource/mcp",
             get(protected_resource_metadata::<PR, UR, SB>),
         )
+        // PUT /api/upload/once/:ticket - Upload to an address from the MCP server
+        .route(
+            "/api/upload/once/:ticket",
+            put(upload_with_ticket::<PR, UR, SB>),
+        )
         // MCP server for AI assistants, which checks the token itself
         .route("/mcp", post(mcp::<PR, UR, SB>));
 
