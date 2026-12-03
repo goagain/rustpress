@@ -1,9 +1,10 @@
 use anyhow::{Context, Result};
 use colored::Colorize;
-use rust_embed::RustEmbed;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
+
+use super::wit;
 
 // Templates embedded using include_str!
 const CARGO_TOML_TEMPLATE: &str = include_str!("../../../templates/Cargo.toml.tmpl");
@@ -12,24 +13,25 @@ const LOGGER_RS_TEMPLATE: &str = include_str!("../../../templates/src/logger.rs.
 const GITIGNORE_TEMPLATE: &str = include_str!("../../../templates/.gitignore.tmpl");
 const README_TEMPLATE: &str = include_str!("../../../templates/README.md.tmpl");
 
-// WIT files embedded using rust-embed
-#[derive(RustEmbed)]
-#[folder = "../wit/"]
-struct WitAssets;
+/// The name becomes the Cargo package name, the directory and part of the plugin ID
+fn validate_name(name: &str) -> Result<()> {
+    anyhow::ensure!(
+        name.starts_with(|c: char| c.is_ascii_alphabetic())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')),
+        "Invalid plugin name {name:?}. Use letters, digits, '-' and '_', starting with a letter"
+    );
+    Ok(())
+}
 
 /// WIT package names are lowercase words separated by hyphens
 fn to_wit_name(s: &str) -> String {
-    let name = s
-        .split(|c: char| !c.is_ascii_alphanumeric())
+    s.split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|word| !word.is_empty())
         .map(|word| word.to_ascii_lowercase())
         .collect::<Vec<_>>()
-        .join("-");
-    if name.starts_with(|c: char| c.is_ascii_alphabetic()) {
-        name
-    } else {
-        format!("plugin-{name}")
-    }
+        .join("-")
 }
 
 fn render_template(template_name: &str, replacements: &HashMap<&str, &str>) -> Result<String> {
@@ -52,6 +54,8 @@ fn render_template(template_name: &str, replacements: &HashMap<&str, &str>) -> R
 }
 
 pub fn create_new_plugin(plugin_name: &str) -> Result<()> {
+    validate_name(plugin_name)?;
+
     // Check if directory already exists
     let plugin_dir = Path::new(plugin_name);
     if plugin_dir.exists() {
@@ -100,14 +104,8 @@ pub fn create_new_plugin(plugin_name: &str) -> Result<()> {
         .with_context(|| "Failed to create README.md")?;
 
     // Create WIT files from embedded assets
-    for file_path in WitAssets::iter() {
-        let file_name = file_path.as_ref();
-        let asset = WitAssets::get(&file_path)
-            .with_context(|| format!("Failed to get embedded asset: {}", file_name))?;
-        let content = std::str::from_utf8(&asset.data)
-            .with_context(|| format!("Failed to decode UTF-8 content for: {}", file_name))?;
-
-        fs::write(wit_dir.join(file_name), content)
+    for (file_name, content) in wit::files()? {
+        fs::write(wit_dir.join(&file_name), content)
             .with_context(|| format!("Failed to create wit/{}", file_name))?;
     }
     // Create src/logger.rs from template
@@ -124,4 +122,27 @@ pub fn create_new_plugin(plugin_name: &str) -> Result<()> {
     println!("  3. Install the generated .rpk file to your Rustpress instance");
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_name;
+
+    #[test]
+    fn accepts_only_names_that_cargo_accepts() {
+        for name in ["demo", "my_plugin", "my-plugin2"] {
+            assert!(validate_name(name).is_ok(), "{name}");
+        }
+        for name in [
+            "",
+            "my plugin",
+            "2nd",
+            "a/b",
+            "..",
+            "a.b",
+            "\u{63d2}\u{4ef6}",
+        ] {
+            assert!(validate_name(name).is_err(), "{name}");
+        }
+    }
 }

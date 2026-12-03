@@ -1,13 +1,9 @@
 use anyhow::{Context, Result};
 use colored::Colorize;
-use rust_embed::RustEmbed;
 use std::fs;
 use std::path::Path;
 
-// WIT files embedded using rust-embed
-#[derive(RustEmbed)]
-#[folder = "../wit/"]
-struct WitAssets;
+use super::wit;
 
 pub fn update_plugin_wit(force: &bool) -> Result<()> {
     println!("{}", "Updating Rustpress plugin WIT files...".cyan().bold());
@@ -31,23 +27,18 @@ pub fn update_plugin_wit(force: &bool) -> Result<()> {
     let mut created_count = 0;
 
     // Update WIT files from embedded assets
-    for file_path in WitAssets::iter() {
-        let file_name = file_path.as_ref();
-        let asset = WitAssets::get(&file_path)
-            .with_context(|| format!("Failed to get embedded asset: {}", file_name))?;
-
-        let content = std::str::from_utf8(&asset.data)
-            .with_context(|| format!("Failed to decode UTF-8 content for: {}", file_name))?;
-
+    let wit_files = wit::files()?;
+    for (file_name, content) in &wit_files {
         let wit_file_path = wit_dir.join(file_name);
+        let existed = wit_file_path.exists();
 
-        let should_update = if wit_file_path.exists() {
+        let should_update = if existed {
             if *force {
                 true
             } else {
                 // Check if content is different
                 match fs::read_to_string(&wit_file_path) {
-                    Ok(existing_content) => existing_content != content,
+                    Ok(existing_content) => existing_content != *content,
                     Err(_) => true, // If we can't read, assume update is needed
                 }
             }
@@ -60,7 +51,7 @@ pub fn update_plugin_wit(force: &bool) -> Result<()> {
                 format!("Failed to write WIT file: {}", wit_file_path.display())
             })?;
 
-            if wit_file_path.exists() && !*force {
+            if existed {
                 updated_count += 1;
                 println!("  🔄 Updated: {}", file_name);
             } else {
@@ -83,8 +74,7 @@ pub fn update_plugin_wit(force: &bool) -> Result<()> {
                 && ext == "wit"
             {
                 // Check if this file exists in embedded assets
-                let exists_in_assets =
-                    WitAssets::iter().any(|asset_path| asset_path.as_ref() == file_name);
+                let exists_in_assets = wit_files.iter().any(|(name, _)| name == file_name);
 
                 if !exists_in_assets {
                     obsolete_files.push(file_name.to_string());

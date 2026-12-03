@@ -2,6 +2,7 @@ mod build;
 mod new;
 mod pack;
 mod update;
+mod wit;
 
 use anyhow::Result;
 use clap::Args;
