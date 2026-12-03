@@ -59,7 +59,7 @@ pub fn create_router<
         .route("/api/auth/refresh", post(refresh_token::<PR, UR, SB>))
         // Public posts endpoints
         .route("/api/posts", get(get_posts::<PR, UR, SB>))
-        .route("/api/posts/:id", get(get_post::<PR, UR, SB>))
+        .route("/api/posts/{id}", get(get_post::<PR, UR, SB>))
         // OAuth for other apps
         // GET  /oauth/authorize - Ask the user for access
         // POST /oauth/token     - Exchange the code for a token
@@ -81,7 +81,7 @@ pub fn create_router<
         )
         // PUT /api/upload/once/:ticket - Upload to an address from the MCP server
         .route(
-            "/api/upload/once/:ticket",
+            "/api/upload/once/{ticket}",
             put(upload_with_ticket::<PR, UR, SB>),
         )
         // MCP server for AI assistants, which checks the token itself
@@ -95,13 +95,13 @@ pub fn create_router<
         // PUT  /api/posts/:id     - Update post
         // GET  /api/content-types - Types and their fields
         .route("/api/posts", post(create_post::<PR, UR, SB>))
-        .route("/api/posts/:id", put(update_post::<PR, UR, SB>))
+        .route("/api/posts/{id}", put(update_post::<PR, UR, SB>))
         .route("/api/content-types", get(get_content_types::<PR, UR, SB>))
         .route_layer(scope(Scope::PostsWrite))
         .merge(
             // DELETE /api/posts/:id - Delete post
             Router::new()
-                .route("/api/posts/:id", delete(delete_post::<PR, UR, SB>))
+                .route("/api/posts/{id}", delete(delete_post::<PR, UR, SB>))
                 .route_layer(scope(Scope::PostsDelete)),
         )
         .merge(
@@ -117,7 +117,7 @@ pub fn create_router<
                     post(start_direct_upload::<PR, UR, SB>),
                 )
                 .route(
-                    "/api/upload/direct/:name",
+                    "/api/upload/direct/{name}",
                     post(finish_direct_upload::<PR, UR, SB>),
                 )
                 // The form around the file also needs some space
@@ -129,15 +129,15 @@ pub fn create_router<
     let protected_routes = Router::new()
         // Post version management
         .route(
-            "/api/posts/:id/versions",
+            "/api/posts/{id}/versions",
             get(get_post_versions::<PR, UR, SB>),
         )
         .route(
-            "/api/posts/:post_id/versions/:version_id",
+            "/api/posts/{post_id}/versions/{version_id}",
             get(get_post_version::<PR, UR, SB>),
         )
         .route(
-            "/api/posts/:post_id/versions/:version_id/restore",
+            "/api/posts/{post_id}/versions/{version_id}/restore",
             post(restore_post_from_version::<PR, UR, SB>),
         )
         // Draft management
@@ -159,7 +159,7 @@ pub fn create_router<
             get(get_users::<PR, UR, SB>).post(create_user::<PR, UR, SB>),
         )
         .route(
-            "/api/users/:id",
+            "/api/users/{id}",
             get(get_user::<PR, UR, SB>)
                 .put(update_user::<PR, UR, SB>)
                 .delete(delete_user::<PR, UR, SB>),
@@ -211,7 +211,7 @@ pub fn create_router<
         .nest_service("/admin/assets", ServeDir::new("admin-frontend/dist/assets"))
         .route("/admin", get(serve_admin_spa))
         .route("/admin/", get(serve_admin_spa))
-        .route("/admin/*path", get(serve_admin_spa))
+        .route("/admin/{*path}", get(serve_admin_spa))
         // Serve uploaded files
         // GET /uploads/* - Serve uploaded files
         .nest_service(
@@ -232,16 +232,16 @@ pub fn create_router<
         // Writing app (React)
         .route("/login", get(serve_spa))
         .route("/write", get(serve_spa))
-        .route("/write/*path", get(serve_spa))
+        .route("/write/{*path}", get(serve_spa))
         // Public pages, rendered by the active theme
         .route("/", get(home_page::<PR, UR, SB>))
-        .route("/category/:slug", get(category_page::<PR, UR, SB>))
-        .route("/:type", get(archive_page::<PR, UR, SB>))
-        .route("/:type/:id", get(entry_page::<PR, UR, SB>))
+        .route("/category/{slug}", get(category_page::<PR, UR, SB>))
+        .route("/{type}", get(archive_page::<PR, UR, SB>))
+        .route("/{type}/{id}", get(entry_page::<PR, UR, SB>))
         .route("/feed.xml", get(feed::<PR, UR, SB>))
         .route("/sitemap.xml", get(sitemap::<PR, UR, SB>))
         .route("/theme/variables.css", get(theme_variables::<PR, UR, SB>))
-        .route("/theme/assets/*path", get(theme_asset::<PR, UR, SB>))
+        .route("/theme/assets/{*path}", get(theme_asset::<PR, UR, SB>))
         .fallback(not_found_page::<PR, UR, SB>)
         .layer(
             CorsLayer::new()

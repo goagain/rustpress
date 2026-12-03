@@ -1,6 +1,5 @@
 use crate::entity::{post_drafts, post_versions, posts};
-use chrono::{DateTime, Utc};
-use sea_orm::prelude::DateTimeWithTimeZone;
+use chrono::{DateTime, FixedOffset, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -17,10 +16,10 @@ pub struct Post {
     pub category: Option<String>,
     pub author_id: i64,
     pub description: Option<String>,
-    pub created_at: DateTimeWithTimeZone,
-    pub updated_at: DateTimeWithTimeZone,
-    pub archived_at: Option<DateTimeWithTimeZone>,
-    pub deleted_at: Option<DateTimeWithTimeZone>,
+    pub created_at: DateTime<FixedOffset>,
+    pub updated_at: DateTime<FixedOffset>,
+    pub archived_at: Option<DateTime<FixedOffset>>,
+    pub deleted_at: Option<DateTime<FixedOffset>>,
     pub content_type: String,
     /// Values of the fields that the content type defines
     #[schema(value_type = Object)]
@@ -124,7 +123,7 @@ pub struct PostVersion {
     pub content: String,
     pub category: String,
     pub version_number: i32,
-    pub created_at: DateTimeWithTimeZone,
+    pub created_at: DateTime<FixedOffset>,
     pub created_by: i64,
     pub change_note: Option<String>,
     pub description: Option<String>,
@@ -165,8 +164,8 @@ pub struct PostDraft {
     pub category: String,
     pub description: Option<String>,
     pub author_id: i64,
-    pub created_at: DateTimeWithTimeZone,
-    pub updated_at: DateTimeWithTimeZone,
+    pub created_at: DateTime<FixedOffset>,
+    pub updated_at: DateTime<FixedOffset>,
     pub content_type: String,
     /// Values of the fields that the content type defines
     #[schema(value_type = Object)]

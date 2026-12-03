@@ -381,7 +381,7 @@ impl PostRepository for PostgresPostRepository {
             .filter(posts::Column::DeletedAt.is_null())
             .select_only()
             .column(posts::Column::Category)
-            .column_as(Expr::col(posts::Column::Category).count(), "count")
+            .column_as(posts::Column::Category.count(), "count")
             .group_by(posts::Column::Category)
             .into_tuple::<(String, i64)>()
             .all(self.db.as_ref())

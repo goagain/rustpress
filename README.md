@@ -535,7 +535,7 @@ match host_api.ai_chat(messages) {
 
 ### Prerequisites
 
-- Rust 1.91+ ([Install Rust](https://www.rust-lang.org/tools/install))
+- Rust 1.100+ ([Install Rust](https://www.rust-lang.org/tools/install))
 - Node.js 20+ ([Install Node.js](https://nodejs.org/))
 - PostgreSQL 16+ ([Install PostgreSQL](https://www.postgresql.org/download/))
 

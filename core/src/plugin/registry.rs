@@ -812,7 +812,8 @@ impl PluginRegistry {
                 let usage = store.data_mut().table.push(usage)?;
                 guest
                     .call_handle(&mut store, Resource::new_borrow(usage.rep()))
-                    .await
+                    .await?;
+                Ok(())
             };
             if let Err(e) = with_timeout(call).await {
                 tracing::error!("Plugin {} failed in {HOOK}: {e:#}", plugin.plugin_id);
@@ -887,7 +888,7 @@ mod tests {
     async fn registry_with(id: &str, api: &str, wasm: &[u8]) -> PluginRegistry {
         let registry = PluginRegistry::new(
             Arc::new(PluginEngine::new().unwrap()),
-            Arc::new(sea_orm::DatabaseConnection::Disconnected),
+            Arc::new(sea_orm::DatabaseConnection::default()),
             Arc::new(crate::rpk::RpkProcessor::new("".into(), "".into())),
             None,
         );
@@ -963,8 +964,8 @@ mod tests {
             }
             let name = format!("plugin_{}_tokens_total", id.replace('.', "_"));
             let families = prometheus::gather();
-            let family = families.iter().find(|f| f.get_name() == name);
-            let value = family.unwrap().get_metric()[0].get_counter().get_value();
+            let family = families.iter().find(|f| f.name() == name);
+            let value = family.unwrap().get_metric()[0].get_counter().value();
             assert_eq!(value, 14.0, "API {api}");
         }
     }

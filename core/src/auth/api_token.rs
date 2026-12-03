@@ -94,9 +94,13 @@ pub fn random_secret() -> String {
     URL_SAFE_NO_PAD.encode([*parts[0].as_bytes(), *parts[1].as_bytes()].concat())
 }
 
+pub fn sha256_hex(data: impl AsRef<[u8]>) -> String {
+    Sha256::digest(data).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// The secrets are random and long, so a fast hash without salt is enough
 pub fn hash(secret: &str) -> String {
-    format!("{:x}", Sha256::digest(secret))
+    sha256_hex(secret)
 }
 
 /// Create a token. The returned text cannot be shown again later.

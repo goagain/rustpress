@@ -49,7 +49,7 @@ impl HostChatRequest for PluginHostState {
             .iter()
             .map(|m| m.role.len() + m.content.len() + 64)
             .sum();
-        anyhow::ensure!(
+        wasmtime::ensure!(
             size + role.len() + content.len() <= MAX_REQUEST_BYTES,
             "AI request exceeds {MAX_REQUEST_BYTES} bytes"
         );
@@ -62,7 +62,7 @@ impl HostChatRequest for PluginHostState {
         this: Resource<ChatCompletionRequest>,
         model: String,
     ) -> Result<()> {
-        anyhow::ensure!(model.len() <= 256, "model name is too long");
+        wasmtime::ensure!(model.len() <= 256, "model name is too long");
         self.table.get_mut(&this)?.model = Some(model);
         Ok(())
     }

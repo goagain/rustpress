@@ -182,9 +182,9 @@ mod tests {
         let families = prometheus::gather();
         let family = families
             .iter()
-            .find(|f| f.get_name() == "plugin_test_metrics_total")
+            .find(|f| f.name() == "plugin_test_metrics_total")
             .unwrap();
-        assert_eq!(family.get_metric()[0].get_counter().get_value(), 5.0);
+        assert_eq!(family.get_metric()[0].get_counter().value(), 5.0);
     }
 
     #[test]

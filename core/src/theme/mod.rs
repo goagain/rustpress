@@ -428,7 +428,7 @@ fn read_package(data: &[u8]) -> anyhow::Result<Files> {
         if entry.is_dir() {
             continue;
         }
-        let name = entry.name().to_string();
+        let name = entry.name()?.to_string();
         let mut content = Vec::new();
         entry
             .take(remaining as u64 + 1)
@@ -516,7 +516,7 @@ mod tests {
             ("templates/index.html", b"v"),
             ("assets/a", body),
         ] {
-            zip.start_file(name, Default::default()).unwrap();
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
             zip.write_all(content).unwrap();
         }
         zip.finish().unwrap().into_inner()
