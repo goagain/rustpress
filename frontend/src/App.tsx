@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { LoginForm } from './components/Auth/LoginForm';
-import { CreatePostPage } from './components/Pages/CreatePostPage';
-import { EditPostPage } from './components/Pages/EditPostPage';
+import { EditorPage } from './components/Pages/EditorPage';
 import { WritePage } from './components/Pages/WritePage';
 import { clearTokens, isAuthenticated } from './services/api';
 
@@ -29,7 +28,7 @@ export default function App() {
     <div className="min-h-screen">
       <header className="mx-auto flex max-w-5xl flex-wrap items-baseline gap-x-6 gap-y-2 px-5 py-6">
         <Link to="/write" className="text-lg font-bold">
-          Your posts
+          Write
         </Link>
         <nav className="ml-auto flex gap-6 text-soft">
           <a href="/" className="hover:text-accent hover:underline">
@@ -46,8 +45,8 @@ export default function App() {
       <main className="mx-auto max-w-5xl px-5 pt-6 pb-20">
         <Routes>
           <Route path="/write" element={<WritePage />} />
-          <Route path="/posts/create" element={<CreatePostPage />} />
-          <Route path="/posts/:id/edit" element={<EditPostPage />} />
+          <Route path="/write/new/:type" element={<EditorPage />} />
+          <Route path="/write/:id" element={<EditorPage />} />
           <Route path="*" element={<Navigate to="/write" replace />} />
         </Routes>
       </main>

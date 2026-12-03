@@ -7,6 +7,7 @@ use std::sync::Arc;
 mod ai;
 mod api;
 mod auth;
+mod content;
 mod dto;
 mod entity;
 mod metrics;
@@ -292,6 +293,8 @@ async fn init_sample_post<PR: PostRepository>(post_repository: &PR, author_id: i
         category: sample_post.category.clone(),
         author_id,
         description: sample_post.description.clone(),
+        content_type: crate::content::POST.to_string(),
+        fields: serde_json::json!({}),
     };
 
     match post_repository.create(create_request).await {

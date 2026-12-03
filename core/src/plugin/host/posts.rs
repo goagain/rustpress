@@ -71,6 +71,37 @@ impl HostPostDraft for PluginHostState {
         Ok(self.table.get(&this)?.author_id)
     }
 
+    async fn content_type(&mut self, this: Draft) -> Result<String> {
+        Ok(self.table.get(&this)?.content_type.clone())
+    }
+
+    async fn get_field(&mut self, this: Draft, name: String) -> Result<Option<String>> {
+        Ok(self.table.get(&this)?.fields.get(name).map(|v| v.to_string()))
+    }
+
+    async fn set_field(
+        &mut self,
+        this: Draft,
+        name: String,
+        value: Option<String>,
+    ) -> Result<Result<(), Error>> {
+        let value = match value.map(|v| serde_json::from_str(&v)).transpose() {
+            Ok(value) => value,
+            Err(e) => return Ok(Err(error("invalid-argument", format!("Invalid JSON: {e}")))),
+        };
+        let fields = &mut self.table.get_mut(&this)?.fields;
+        if !fields.is_object() {
+            *fields = serde_json::json!({});
+        }
+        if let Some(fields) = fields.as_object_mut() {
+            match value {
+                Some(value) => fields.insert(name, value),
+                None => fields.remove(&name),
+            };
+        }
+        Ok(Ok(()))
+    }
+
     async fn drop(&mut self, this: Draft) -> Result<()> {
         self.table.delete(this)?;
         Ok(())

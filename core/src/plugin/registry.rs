@@ -31,6 +31,12 @@ fn resolve_permissions(
     declared.required.iter().chain(optional).cloned().collect()
 }
 
+/// A plugin decided that a post must not be published. Unlike a crash, this is
+/// meant for the author to read.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct PostRejected(pub String);
+
 /// Plugin registry that manages loaded plugins and their hook mappings
 #[derive(Clone)]
 pub struct PluginRegistry {
@@ -613,7 +619,7 @@ impl PluginRegistry {
                 guest
                     .call_handle(&mut store, borrowed)
                     .await?
-                    .map_err(anyhow::Error::msg)?;
+                    .map_err(PostRejected)?;
                 anyhow::Ok(store.data_mut().table.delete(draft)?)
             };
             post = with_timeout(call)
@@ -721,6 +727,8 @@ mod tests {
             category: None,
             author_id: 7,
             description: Some("about".to_string()),
+            content_type: "project".to_string(),
+            fields: serde_json::json!({ "stars": 5, "old": true }),
         }
     }
 
@@ -736,11 +744,14 @@ mod tests {
             assert_eq!(
                 result.content,
                 "body\nauthor=7 write=true chat=true categories=permission-denied \
-                 models=permission-denied send=unavailable"
+                 models=permission-denied send=unavailable type=project"
             );
+            assert_eq!(result.fields, serde_json::json!({ "stars": 5, "copy": 5 }));
 
             let error = registry.filter_post_published(post("reject")).await;
-            assert!(format!("{:#}", error.unwrap_err()).contains("rejected by fixture"));
+            let error = error.unwrap_err();
+            let rejected = error.downcast_ref::<PostRejected>().unwrap();
+            assert_eq!(rejected.0, "rejected by fixture");
         }
     }
 

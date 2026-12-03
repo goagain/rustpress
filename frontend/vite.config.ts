@@ -39,7 +39,7 @@ export default defineConfig({
         changeOrigin: true,
       },
       // Pages rendered by the theme
-      '^/($|\\?|category/|theme/|uploads/|posts/\\d+$)': {
+      '^/(?!write|login|src/|node_modules/|@|assets/|index\\.html)': {
         target: 'http://localhost:3000',
         changeOrigin: true,
       },

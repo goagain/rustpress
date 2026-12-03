@@ -1,3 +1,4 @@
+use crate::api::error::ApiError;
 use crate::dto::{
     AdminPluginEnableResponse, AdminPluginListResponse, AdminPluginUpdateRequest,
     ApprovePluginPermissionsRequest, PluginPermissionsResponse, UpdatePluginPermissionsRequest,
@@ -14,24 +15,9 @@ use std::sync::Arc;
 // Plugin management
 use crate::entity::plugins;
 
-/// An error with a message that the admin panel can show
-pub struct ApiError(StatusCode, String);
-
-impl From<StatusCode> for ApiError {
-    fn from(status: StatusCode) -> Self {
-        Self(status, String::new())
-    }
-}
-
-impl axum::response::IntoResponse for ApiError {
-    fn into_response(self) -> axum::response::Response {
-        (self.0, self.1).into_response()
-    }
-}
-
 fn incompatible(e: anyhow::Error) -> ApiError {
     tracing::warn!("Plugin refused: {e:#}");
-    ApiError(StatusCode::BAD_REQUEST, format!("{e:#}"))
+    ApiError::bad_request(format!("{e:#}"))
 }
 
 /// Get all plugins
@@ -123,6 +109,14 @@ pub async fn update_plugin<
             .check_installed(&plugin_model.plugin_id, &plugin_model.version)
             .await
             .map_err(incompatible)?;
+
+        let mut types = crate::content::load(&db).await.map_err(ApiError::internal)?;
+        for content_type in crate::content::declared_by(&plugin_model) {
+            if let Some(problem) = crate::content::conflict(&types, &content_type) {
+                return Err(ApiError::bad_request(problem));
+            }
+            types.push(content_type);
+        }
     }
 
     // Check if we're enabling the plugin and analyze new permissions

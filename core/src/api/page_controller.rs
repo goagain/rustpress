@@ -3,6 +3,7 @@
 
 use crate::api::admin_api::settings_helper::get_all_settings;
 use crate::api::post_controller::ExtendedAppState;
+use crate::content::{self, ContentType};
 use crate::dto::Post;
 use crate::repository::{PostRepository, UserRepository};
 use crate::storage::StorageBackend;
@@ -32,6 +33,7 @@ pub struct PageQuery {
 struct Request {
     settings: HashMap<String, String>,
     posts: Arc<Vec<Post>>,
+    types: Arc<Vec<ContentType>>,
     site: Site,
     theme: Arc<Theme>,
     default_theme: Arc<Theme>,
@@ -48,17 +50,23 @@ impl Request {
         let settings = get_all_settings(&state.db)
             .await
             .map_err(|e| error(e.to_string()))?;
-        let posts = state
+        let types = content::load(&state.db)
+            .await
+            .map_err(|e| error(e.to_string()))?;
+        let mut posts = state
             .app_state
             .post_repository
             .find_all()
             .await
             .map_err(|e| error(e.to_string()))?;
+        // Entries of a disabled plugin's types are not public
+        posts.retain(|post| types.iter().any(|t| t.id == post.content_type));
         Ok(Self {
             site: Site::from_settings(&settings),
             theme: state.themes.active(&settings),
             default_theme: state.themes.default_theme(),
             posts: Arc::new(posts),
+            types: Arc::new(types),
             settings,
         })
     }
@@ -72,7 +80,8 @@ impl Request {
         post: Option<PostView>,
     ) -> Response {
         let categories = view::categories(&self.posts);
-        let get_posts = view::get_posts_function(self.posts.clone());
+        let content_types = view::types_with_entries(&self.posts, &self.types);
+        let get_posts = view::get_posts_function(self.posts.clone(), self.types.clone());
         let render = |theme: &Theme| {
             let variables = theme.css_variables(&self.settings);
             let context: Value = context! {
@@ -90,6 +99,7 @@ impl Request {
                 posts => posts,
                 post => post,
                 categories => categories,
+                content_types => content_types,
                 get_posts => get_posts,
             };
             theme.render(templates, &context)
@@ -127,8 +137,12 @@ impl Request {
             .and_then(|v| v.parse().ok())
             .unwrap_or(10);
         let mut page = page;
-        let posts = view::paginate(&posts, &mut page, per_page);
+        let posts = view::paginate(&posts, &self.types, &mut page, per_page);
         self.render(StatusCode::OK, templates, page, posts, None)
+    }
+
+    fn of_type(&self, id: &str) -> Vec<&Post> {
+        self.posts.iter().filter(|p| p.content_type == id).collect()
     }
 
     fn not_found(&self) -> Response {
@@ -166,7 +180,7 @@ pub async fn home_page<PR: PostRepository, UR: UserRepository, SB: StorageBacken
     };
     request.list(
         page,
-        request.posts.iter().collect(),
+        request.of_type(content::POST),
         &["home.html".to_string()],
     )
 }
@@ -206,32 +220,63 @@ pub async fn category_page<PR: PostRepository, UR: UserRepository, SB: StorageBa
     )
 }
 
-/// GET /posts/:id
-pub async fn post_page<PR: PostRepository, UR: UserRepository, SB: StorageBackend>(
+/// GET /:type, such as /projects
+pub async fn archive_page<PR: PostRepository, UR: UserRepository, SB: StorageBackend>(
     State(state): AppStateOf<PR, UR, SB>,
-    Path(id): Path<String>,
+    Path(slug): Path<String>,
+    Query(query): Query<PageQuery>,
 ) -> Response {
     let request = match Request::load(&state).await {
         Ok(request) => request,
         Err(response) => return response,
     };
-    let Some(post) = id
-        .parse::<i64>()
-        .ok()
-        .and_then(|id| request.posts.iter().find(|p| p.id == id))
+    let Some(content_type) = request.types.iter().find(|t| t.slug == slug) else {
+        return request.not_found();
+    };
+    let page = Page {
+        kind: "archive",
+        title: content_type.plural_label.clone(),
+        path: format!("/{slug}"),
+        number: page_number(query),
+        ..Default::default()
+    };
+    request.list(
+        page,
+        request.of_type(&content_type.id),
+        &[
+            format!("archive-{}.html", content_type.id),
+            "archive.html".to_string(),
+        ],
+    )
+}
+
+/// GET /:type/:id, such as /projects/3
+pub async fn entry_page<PR: PostRepository, UR: UserRepository, SB: StorageBackend>(
+    State(state): AppStateOf<PR, UR, SB>,
+    Path((slug, id)): Path<(String, String)>,
+) -> Response {
+    let request = match Request::load(&state).await {
+        Ok(request) => request,
+        Err(response) => return response,
+    };
+    let path = format!("/{slug}/{id}");
+    let Some(post) = request
+        .posts
+        .iter()
+        .find(|p| view::entry_url(p, &request.types) == path)
     else {
         return request.not_found();
     };
-    let post = PostView::full(post);
-    let mut templates = vec!["single.html".to_string()];
-    if let Some(category) = &post.category {
-        templates.insert(0, format!("single-{}.html", category.slug));
-    }
+    let post = PostView::full(post, &request.types);
+    let templates = [
+        format!("single-{}.html", post.content_type.id),
+        "single.html".to_string(),
+    ];
     let page = Page {
         kind: "single",
         title: post.title.clone(),
         description: post.excerpt.clone(),
-        path: post.url.clone(),
+        path,
         ..Default::default()
     };
     request.render(StatusCode::OK, &templates, page, vec![], Some(post))
@@ -325,13 +370,16 @@ fn xml_escape(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-fn feed_xml(site: &Site, posts: &[Post]) -> String {
-    let items: String = posts
-        .iter()
+fn feed_xml(request: &Request) -> String {
+    let site = &request.site;
+    let base = xml_escape(&site.url);
+    let items: String = request
+        .of_type(content::POST)
+        .into_iter()
         .take(20)
         .map(|post| {
-            let view = PostView::summary(post);
-            let link = format!("{}{}", site.url, view.url);
+            let view = PostView::summary(post, &request.types);
+            let link = format!("{base}{}", view.url);
             format!(
                 "<item><title>{}</title><link>{link}</link><guid>{link}</guid>\
                  <pubDate>{}</pubDate><description>{}</description></item>",
@@ -343,21 +391,25 @@ fn feed_xml(site: &Site, posts: &[Post]) -> String {
         .collect();
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\"><channel>\
-         <title>{}</title><link>{}/</link><description>{}</description>{items}</channel></rss>",
+         <title>{}</title><link>{base}/</link><description>{}</description>{items}</channel></rss>",
         xml_escape(&site.title),
-        xml_escape(&site.url),
         xml_escape(&site.description),
     )
 }
 
-fn sitemap_xml(site: &Site, posts: &[Post]) -> String {
-    let base = xml_escape(&site.url);
-    let urls: String = posts
+fn sitemap_xml(request: &Request) -> String {
+    let base = xml_escape(&request.site.url);
+    let archives: String = view::types_with_entries(&request.posts, &request.types)
+        .iter()
+        .map(|t| format!("<url><loc>{base}{}</loc></url>", t.url))
+        .collect();
+    let entries: String = request
+        .posts
         .iter()
         .map(|post| {
             format!(
-                "<url><loc>{base}/posts/{}</loc><lastmod>{}</lastmod></url>",
-                post.id,
+                "<url><loc>{base}{}</loc><lastmod>{}</lastmod></url>",
+                view::entry_url(post, &request.types),
                 post.updated_at.to_rfc3339()
             )
         })
@@ -365,14 +417,14 @@ fn sitemap_xml(site: &Site, posts: &[Post]) -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\
-         <url><loc>{base}/</loc></url>{urls}</urlset>"
+         <url><loc>{base}/</loc></url>{archives}{entries}</urlset>"
     )
 }
 
 async fn xml_page<PR: PostRepository, UR: UserRepository, SB: StorageBackend>(
     state: &ExtendedAppState<PR, UR, SB>,
     content_type: &'static str,
-    build: fn(&Site, &[Post]) -> String,
+    build: fn(&Request) -> String,
 ) -> Response {
     let request = match Request::load(state).await {
         Ok(request) => request,
@@ -384,7 +436,7 @@ async fn xml_page<PR: PostRepository, UR: UserRepository, SB: StorageBackend>(
     }
     (
         [(header::CONTENT_TYPE, content_type)],
-        build(&request.site, &request.posts),
+        build(&request),
     )
         .into_response()
 }

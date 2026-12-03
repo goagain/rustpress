@@ -7,6 +7,8 @@ import type {
   PostDraftResponse,
   SaveDraftRequest,
   UpdatePostRequest,
+  ContentType,
+  CreatePostRequest,
 } from '../types';
 
 const API_BASE_URL = '/api';
@@ -167,19 +169,18 @@ export const api = {
     };
   },
 
-  async createPost(post: { title: string; category?: string | null; description?: string | null; content: string; author_id: number }): Promise<PostResponse> {
-    // Remove null/empty fields from the request body
-    const requestBody = { ...post };
-    if (requestBody.category === null || requestBody.category === '') {
-      delete requestBody.category;
+  async getContentTypes(): Promise<ContentType[]> {
+    const response = await authenticatedFetch(`${API_BASE_URL}/content-types`);
+    if (!response.ok) {
+      throw new Error('Failed to load content types');
     }
-    if (requestBody.description === null || requestBody.description === '') {
-      delete requestBody.description;
-    }
+    return response.json();
+  },
 
+  async createPost(post: CreatePostRequest): Promise<PostResponse> {
     const response = await authenticatedFetch(`${API_BASE_URL}/posts`, {
       method: 'POST',
-      body: JSON.stringify(requestBody),
+      body: JSON.stringify(post),
     });
 
     if (!response.ok) {
@@ -302,10 +303,10 @@ export const api = {
     };
   },
 
-  async getDraft(postId?: string): Promise<PostDraftResponse | null> {
+  async getDraft(contentType: string, postId?: string): Promise<PostDraftResponse | null> {
     const url = postId 
       ? `${API_BASE_URL}/drafts?post_id=${postId}`
-      : `${API_BASE_URL}/drafts`;
+      : `${API_BASE_URL}/drafts?content_type=${encodeURIComponent(contentType)}`;
     
     const response = await authenticatedFetch(url);
     
@@ -325,10 +326,10 @@ export const api = {
     };
   },
 
-  async deleteDraft(postId?: string): Promise<void> {
+  async deleteDraft(contentType: string, postId?: string): Promise<void> {
     const url = postId 
       ? `${API_BASE_URL}/drafts?post_id=${postId}`
-      : `${API_BASE_URL}/drafts`;
+      : `${API_BASE_URL}/drafts?content_type=${encodeURIComponent(contentType)}`;
     
     const response = await authenticatedFetch(url, {
       method: 'DELETE',

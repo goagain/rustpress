@@ -1,3 +1,35 @@
+export type FieldType =
+  | 'text'
+  | 'textarea'
+  | 'url'
+  | 'image'
+  | 'number'
+  | 'boolean'
+  | 'date'
+  | 'select'
+  | 'list';
+
+export interface ContentField {
+  name: string;
+  label: string;
+  type: FieldType;
+  required: boolean;
+  description?: string;
+  options: string[];
+}
+
+export interface ContentType {
+  id: string;
+  label: string;
+  plural_label: string;
+  slug: string;
+  fields: ContentField[];
+  /** Plugin that defines the type */
+  plugin?: string;
+}
+
+export type FieldValues = Record<string, unknown>;
+
 export interface Post {
   id: string;
   title: string;
@@ -17,6 +49,8 @@ export interface PostResponse {
   author_id: number;
   created_at: string;
   updated_at: string;
+  content_type: string;
+  fields: FieldValues;
 }
 
 export interface PageData {
@@ -47,10 +81,11 @@ export interface User {
 
 export interface CreatePostRequest {
   title: string;
-  category?: string;
-  description?: string;
+  category: string | null;
+  description: string | null;
   content: string;
-  author_id: number;
+  content_type: string;
+  fields: FieldValues;
 }
 
 export interface PostVersionResponse {
@@ -74,6 +109,9 @@ export interface PostDraftResponse {
   author_id: number;
   created_at: string;
   updated_at: string;
+  description: string | null;
+  content_type: string;
+  fields: FieldValues;
 }
 
 export interface SaveDraftRequest {
@@ -82,6 +120,8 @@ export interface SaveDraftRequest {
   content: string;
   category: string;
   description?: string | null;
+  content_type: string;
+  fields: FieldValues;
 }
 
 export interface UpdatePostRequest {
@@ -91,6 +131,7 @@ export interface UpdatePostRequest {
   description?: string;
   create_version?: boolean;
   change_note?: string;
+  fields?: FieldValues;
 }
 
 declare global {

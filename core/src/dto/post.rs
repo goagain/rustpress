@@ -4,6 +4,10 @@ use sea_orm::prelude::DateTimeWithTimeZone;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+fn default_content_type() -> String {
+    crate::content::POST.to_string()
+}
+
 /// Post business entity (DTO)
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, Default)]
 pub struct Post {
@@ -17,6 +21,10 @@ pub struct Post {
     pub updated_at: DateTimeWithTimeZone,
     pub archived_at: Option<DateTimeWithTimeZone>,
     pub deleted_at: Option<DateTimeWithTimeZone>,
+    pub content_type: String,
+    /// Values of the fields that the content type defines
+    #[schema(value_type = Object)]
+    pub fields: serde_json::Value,
 }
 
 /// Request DTO for creating a post
@@ -26,8 +34,16 @@ pub struct CreatePostRequest {
     pub content: String,
     #[serde(default)]
     pub category: Option<String>,
+    /// Always set to the current user
+    #[serde(default)]
     pub author_id: i64,
     pub description: Option<String>,
+    #[serde(default = "default_content_type")]
+    pub content_type: String,
+    /// Values of the fields that the content type defines
+    #[serde(default)]
+    #[schema(value_type = Object)]
+    pub fields: serde_json::Value,
 }
 
 /// Request DTO for updating a post
@@ -40,6 +56,8 @@ pub struct UpdatePostRequest {
     #[serde(default)]
     pub create_version: bool,
     pub change_note: Option<String>,
+    #[schema(value_type = Object)]
+    pub fields: Option<serde_json::Value>,
 }
 
 /// Post response DTO (can be extended, e.g., to add additional display fields)
@@ -53,6 +71,10 @@ pub struct PostResponse {
     pub author_id: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    pub content_type: String,
+    /// Values of the fields that the content type defines
+    #[schema(value_type = Object)]
+    pub fields: serde_json::Value,
 }
 
 /// Convert from database Model to business DTO
@@ -69,6 +91,8 @@ impl From<posts::Model> for Post {
             updated_at: model.updated_at,
             archived_at: model.archived_at,
             deleted_at: model.deleted_at,
+            content_type: model.content_type,
+            fields: model.fields,
         }
     }
 }
@@ -85,6 +109,8 @@ impl From<Post> for PostResponse {
             author_id: post.author_id,
             created_at: post.created_at.into(),
             updated_at: post.updated_at.into(),
+            content_type: post.content_type,
+            fields: post.fields,
         }
     }
 }
@@ -101,6 +127,9 @@ pub struct PostVersion {
     pub created_at: DateTimeWithTimeZone,
     pub created_by: i64,
     pub change_note: Option<String>,
+    pub description: Option<String>,
+    #[schema(value_type = Object)]
+    pub fields: serde_json::Value,
 }
 
 /// Post version response DTO
@@ -115,6 +144,9 @@ pub struct PostVersionResponse {
     pub created_at: DateTime<Utc>,
     pub created_by: i64,
     pub change_note: Option<String>,
+    pub description: Option<String>,
+    #[schema(value_type = Object)]
+    pub fields: serde_json::Value,
 }
 
 /// Request DTO for creating a version
@@ -135,6 +167,10 @@ pub struct PostDraft {
     pub author_id: i64,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
+    pub content_type: String,
+    /// Values of the fields that the content type defines
+    #[schema(value_type = Object)]
+    pub fields: serde_json::Value,
 }
 
 /// Post draft response DTO
@@ -149,6 +185,10 @@ pub struct PostDraftResponse {
     pub author_id: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    pub content_type: String,
+    /// Values of the fields that the content type defines
+    #[schema(value_type = Object)]
+    pub fields: serde_json::Value,
 }
 
 /// Request DTO for saving/updating a draft
@@ -160,6 +200,12 @@ pub struct SaveDraftRequest {
     pub category: String,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default = "default_content_type")]
+    pub content_type: String,
+    /// Values of the fields that the content type defines
+    #[serde(default)]
+    #[schema(value_type = Object)]
+    pub fields: serde_json::Value,
 }
 
 /// Convert from database Model to PostVersion DTO
@@ -175,6 +221,8 @@ impl From<post_versions::Model> for PostVersion {
             created_at: model.created_at,
             created_by: model.created_by,
             change_note: model.change_note,
+            description: model.description,
+            fields: model.fields,
         }
     }
 }
@@ -192,6 +240,8 @@ impl From<PostVersion> for PostVersionResponse {
             created_at: version.created_at.into(),
             created_by: version.created_by,
             change_note: version.change_note,
+            description: version.description,
+            fields: version.fields,
         }
     }
 }
@@ -209,6 +259,8 @@ impl From<post_drafts::Model> for PostDraft {
             author_id: model.author_id,
             created_at: model.created_at,
             updated_at: model.updated_at,
+            content_type: model.content_type,
+            fields: model.fields,
         }
     }
 }
@@ -226,6 +278,8 @@ impl From<PostDraft> for PostDraftResponse {
             author_id: draft.author_id,
             created_at: draft.created_at.into(),
             updated_at: draft.updated_at.into(),
+            content_type: draft.content_type,
+            fields: draft.fields,
         }
     }
 }

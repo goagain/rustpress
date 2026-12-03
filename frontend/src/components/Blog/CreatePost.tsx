@@ -1,90 +1,84 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { Save, Eye, EyeOff, X, Loader2, Image as ImageIcon, Cloud } from 'lucide-react';
-import { api, isAuthenticated } from '../../services/api';
+import { api } from '../../services/api';
 import { normalizeImageUrl } from '../../utils/url';
 import { MarkdownRenderer } from '../Markdown/MarkdownRenderer';
-import type { PostResponse } from '../../types';
+import { FieldInput } from './FieldInput';
+import { toForm, toValues, type FormFields } from './fields';
+import type { ContentType, PostResponse } from '../../types';
 
 interface CreatePostProps {
+  contentType: ContentType;
   postId?: string;
   initialPost?: PostResponse;
   onSuccess?: () => void;
   onCancel?: () => void;
 }
 
-export function CreatePost({ postId, initialPost, onSuccess, onCancel }: CreatePostProps) {
+export function CreatePost({ contentType, postId, initialPost, onSuccess, onCancel }: CreatePostProps) {
   const isEditMode = !!postId;
   const [title, setTitle] = useState(initialPost?.title || '');
   const [category, setCategory] = useState(initialPost?.category || '');
   const [description, setDescription] = useState(initialPost?.description || '');
   const [content, setContent] = useState(initialPost?.content || '');
+  const [fields, setFields] = useState<FormFields>(() => toForm(contentType, initialPost?.fields ?? {}));
   const [showPreview, setShowPreview] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [uploadingImage, setUploadingImage] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [draftSaved, setDraftSaved] = useState(false);
-  const [lastSavedContent, setLastSavedContent] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const saveDraftTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastContentRef = useRef(content);
-  const charCountSinceLastSaveRef = useRef(0);
+  // State of the form as it was last saved
+  const savedRef = useRef<string | null>(null);
+  const isPost = contentType.id === 'post';
 
-  // Load draft on mount
+  const snapshot = JSON.stringify([title, category, description, content, fields]);
+
+  // Continue with the draft if it is newer than the published version
   useEffect(() => {
+    let current = true;
     const loadDraft = async () => {
-      if (!isAuthenticated()) return;
-      
-      try {
-        const draft = await api.getDraft(postId || undefined);
-        if (draft && (!initialPost || new Date(draft.updated_at) > new Date(initialPost.updated_at))) {
-          setTitle(draft.title);
-          setCategory(draft.category);
-          setDescription(''); // Draft doesn't have description
-          setContent(draft.content);
-          const draftContent = draft.title + draft.category + draft.content;
-          setLastSavedContent(draftContent);
-          lastContentRef.current = draftContent;
-        } else if (initialPost) {
-          // Initialize with post content
-          const postContent = initialPost.title + initialPost.category + initialPost.content;
-          setLastSavedContent(postContent);
-          lastContentRef.current = postContent;
-        }
-      } catch (err) {
-        // Draft not found or error, ignore
-        if (initialPost) {
-          // Initialize with post content
-          const postContent = initialPost.title + initialPost.category + initialPost.content;
-          setLastSavedContent(postContent);
-          lastContentRef.current = postContent;
-        }
+      const draft = await api.getDraft(contentType.id, postId).catch(() => null);
+      if (!current) return;
+      if (draft && (!initialPost || new Date(draft.updated_at) > new Date(initialPost.updated_at))) {
+        const form = toForm(contentType, draft.fields);
+        setTitle(draft.title);
+        setCategory(draft.category);
+        setDescription(draft.description || '');
+        setContent(draft.content);
+        setFields(form);
+        savedRef.current = JSON.stringify([draft.title, draft.category, draft.description || '', draft.content, form]);
+      } else {
+        savedRef.current = JSON.stringify([
+          initialPost?.title || '',
+          initialPost?.category || '',
+          initialPost?.description || '',
+          initialPost?.content || '',
+          toForm(contentType, initialPost?.fields ?? {}),
+        ]);
       }
     };
-
     loadDraft();
-  }, [postId, initialPost]);
+    return () => {
+      current = false;
+    };
+  }, [contentType, postId, initialPost]);
 
-  // Auto-save draft
   const saveDraft = useCallback(async () => {
-    if (!isAuthenticated()) return;
-    if (!title.trim() && !content.trim()) return; // Don't save empty drafts
-    
-    const currentContent = title + category + description + content;
-    if (currentContent === lastSavedContent) return; // No changes
-
     try {
       setSavingDraft(true);
       await api.saveDraft({
         post_id: postId ? parseInt(postId, 10) : null,
         title: title.trim() || 'Untitled',
-        category: category.trim() || '',
+        category: category.trim(),
         description: description.trim() || null,
-        content: content.trim() || '',
+        content,
+        content_type: contentType.id,
+        fields: toValues(contentType, fields),
       });
-      setLastSavedContent(currentContent);
-      charCountSinceLastSaveRef.current = 0;
+      savedRef.current = snapshot;
       setDraftSaved(true);
       setTimeout(() => setDraftSaved(false), 2000);
     } catch (err) {
@@ -92,57 +86,21 @@ export function CreatePost({ postId, initialPost, onSuccess, onCancel }: CreateP
     } finally {
       setSavingDraft(false);
     }
-  }, [title, category, content, postId, lastSavedContent]);
+  }, [title, category, description, content, fields, snapshot, contentType, postId]);
 
-  // Auto-save logic: every 30 seconds or after 50 characters
+  // Save a draft after a short pause in typing
   useEffect(() => {
-    const currentContent = title + category + description + content;
-    const charDiff = Math.abs(currentContent.length - lastContentRef.current.length);
-    
-    // Update character count
-    if (charDiff > 0) {
-      charCountSinceLastSaveRef.current += charDiff;
-      
-      // Save if 50+ characters changed
-      if (charCountSinceLastSaveRef.current >= 50) {
-        saveDraft();
-        charCountSinceLastSaveRef.current = 0; // Reset counter after save
-      }
-    }
-    
-    lastContentRef.current = currentContent;
-
-    // Clear existing timeout
-    if (saveDraftTimeoutRef.current) {
-      clearTimeout(saveDraftTimeoutRef.current);
-    }
-
-    // Set timeout for 30 seconds
-    saveDraftTimeoutRef.current = setTimeout(() => {
-      saveDraft();
-    }, 30000);
-
-    return () => {
-      if (saveDraftTimeoutRef.current) {
-        clearTimeout(saveDraftTimeoutRef.current);
-      }
-    };
-  }, [title, category, content, saveDraft]);
-
-  // Cleanup on unmount
-  useEffect(() => {
-    return () => {
-      if (saveDraftTimeoutRef.current) {
-        clearTimeout(saveDraftTimeoutRef.current);
-      }
-    };
-  }, []);
+    const changed = savedRef.current !== null && savedRef.current !== snapshot;
+    if (!changed || loading || (!title.trim() && !content.trim())) return;
+    const timeout = setTimeout(saveDraft, 3000);
+    return () => clearTimeout(timeout);
+  }, [snapshot, saveDraft, loading, title, content]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     
-    if (!title.trim() || !content.trim()) {
-      setError('Please fill in title and content');
+    if (!title.trim() || (isPost && !content.trim())) {
+      setError(isPost ? 'Please fill in title and content' : 'Please fill in the title');
       return;
     }
 
@@ -150,61 +108,25 @@ export function CreatePost({ postId, initialPost, onSuccess, onCancel }: CreateP
     setError('');
 
     try {
-      if (isEditMode && postId) {
-        // Update existing post - always create version before update
-        await api.updatePost(postId, {
-          title: title.trim(),
-          category: category.trim(),
-          description: description.trim() || undefined,
-          content: content.trim(),
-          create_version: true, // Always create version when editing
-          change_note: undefined, // Can be enhanced later to allow user to add change notes
-        });
-        
-        // Delete draft after successful update
-        try {
-          await api.deleteDraft(postId);
-        } catch (err) {
-          // Ignore draft deletion errors
-        }
+      const entry = {
+        title: title.trim(),
+        category: category.trim(),
+        description: description.trim(),
+        content: content.trim(),
+        fields: toValues(contentType, fields),
+      };
+      if (postId) {
+        await api.updatePost(postId, { ...entry, create_version: true });
       } else {
-        // Create new post
-        const token = localStorage.getItem('access_token');
-        if (!token) {
-          setError('Not authenticated. Please login first.');
-          return;
-        }
-
-        const payload = JSON.parse(atob(token.split('.')[1]));
-        const authorId = parseInt(payload.sub, 10);
-        
-        if (!authorId) {
-          setError('Failed to get user information from token.');
-          return;
-        }
-        
         await api.createPost({
-          title: title.trim(),
-          category: category.trim() || null,
-          description: description.trim() || null,
-          content: content.trim(),
-          author_id: authorId,
+          ...entry,
+          category: entry.category || null,
+          description: entry.description || null,
+          content_type: contentType.id,
         });
-
-        // Delete draft after successful creation
-        try {
-          await api.deleteDraft();
-        } catch (err) {
-          // Ignore draft deletion errors
-        }
       }
-
-      // Reset form
-      setTitle('');
-      setCategory('');
-      setDescription('');
-      setContent('');
-      setError('');
+      // The entry is saved, so a remaining draft is harmless
+      await api.deleteDraft(contentType.id, postId).catch(() => {});
 
       // Call success callback
       onSuccess?.();
@@ -315,7 +237,7 @@ export function CreatePost({ postId, initialPost, onSuccess, onCancel }: CreateP
       <div className="flex items-center justify-between mb-6">
         <div className="flex items-center gap-3">
           <h2 className="text-3xl font-bold tracking-tight">
-            {isEditMode ? 'Edit post' : 'New post'}
+            {isEditMode ? 'Edit' : 'New'} {contentType.label.toLowerCase()}
           </h2>
           {savingDraft && (
             <span className="inline-flex items-center gap-1 text-sm text-soft">
@@ -360,7 +282,7 @@ export function CreatePost({ postId, initialPost, onSuccess, onCancel }: CreateP
             onChange={(e) => setTitle(e.target.value)}
             required
             className="field"
-            placeholder="Enter post title"
+            placeholder="Title"
             disabled={loading}
           />
         </div>
@@ -392,7 +314,7 @@ export function CreatePost({ postId, initialPost, onSuccess, onCancel }: CreateP
             onChange={(e) => setDescription(e.target.value)}
             rows={3}
             className="field resize-y"
-            placeholder="Brief description of the post (optional)"
+            placeholder="One or two sentences (optional)"
             disabled={loading}
           />
           <p className="mt-2 text-xs text-soft">
@@ -400,11 +322,21 @@ export function CreatePost({ postId, initialPost, onSuccess, onCancel }: CreateP
           </p>
         </div>
 
+        {contentType.fields.map((field) => (
+          <FieldInput
+            key={field.name}
+            field={field}
+            value={fields[field.name]}
+            onChange={(value) => setFields((old) => ({ ...old, [field.name]: value }))}
+            disabled={loading}
+          />
+        ))}
+
         {/* Content Editor and Preview */}
         <div>
           <div className="flex items-center justify-between mb-2">
             <label htmlFor="content" className="font-medium">
-              Content (Markdown) *
+              Content (Markdown){isPost && ' *'}
             </label>
             <div className="flex items-center gap-2">
               {/* Image upload button */}
@@ -466,7 +398,7 @@ export function CreatePost({ postId, initialPost, onSuccess, onCancel }: CreateP
                 onPaste={handlePaste}
                 onDrop={handleDrop}
                 onDragOver={handleDragOver}
-                required
+                required={isPost}
                 rows={showPreview ? 20 : 15}
                 className="field resize-y font-mono text-sm leading-relaxed"
                 placeholder="Write your post content in Markdown format... You can paste images directly here!"
@@ -496,7 +428,7 @@ export function CreatePost({ postId, initialPost, onSuccess, onCancel }: CreateP
         <div className="flex items-center gap-4 pt-4 border-t border-rule">
           <button
             type="submit"
-            disabled={loading || !title.trim() || !content.trim()}
+            disabled={loading || !title.trim() || (isPost && !content.trim())}
             className="btn-primary"
           >
             {loading ? (

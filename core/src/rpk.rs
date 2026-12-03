@@ -51,6 +51,9 @@ pub fn parse_rpk(data: &[u8]) -> Result<RpkPackage, BoxError> {
     validate_name("plugin version", &manifest.package.version)?;
     crate::plugin::check_api_version(&manifest)?;
     crate::plugin::validate_plugin_hooks(&manifest)?;
+    for content_type in &manifest.content_types {
+        content_type.validate()?;
+    }
 
     let wasm = read_entry(&mut archive, "plugin.wasm", MAX_WASM_BYTES)?;
     Ok(RpkPackage { manifest, wasm })

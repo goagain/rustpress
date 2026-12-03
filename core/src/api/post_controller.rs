@@ -3,6 +3,9 @@ use crate::dto::{
     PostDraftResponse, PostResponse, PostVersionResponse, RefreshTokenRequest,
     RefreshTokenResponse, SaveDraftRequest, UpdatePostRequest, UserResponse, UserRole,
 };
+use crate::api::error::ApiError;
+use crate::content;
+use crate::plugin::registry::PostRejected;
 use crate::repository::{PostRepository, UserRepository};
 use axum::{
     extract::{Extension, Path, State},
@@ -143,20 +146,35 @@ pub async fn create_post<
     State(state): State<Arc<ExtendedAppState<PR, UR, SB>>>,
     Extension(current_user): Extension<Arc<crate::auth::middleware::CurrentUser>>,
     axum::Json(payload): axum::Json<CreatePostRequest>,
-) -> Result<(axum::http::StatusCode, Json<PostResponse>), StatusCode> {
+) -> Result<(axum::http::StatusCode, Json<PostResponse>), ApiError> {
     // User must be authenticated (already checked by middleware)
+
+    let types = content::load(&state.db).await.map_err(ApiError::internal)?;
+    let content_type = types
+        .iter()
+        .find(|t| t.id == payload.content_type)
+        .ok_or_else(|| ApiError::bad_request("Unknown content type"))?;
 
     let mut post = payload;
     post.author_id = current_user.id;
+    post.fields = content_type
+        .clean_values(&post.fields)
+        .map_err(ApiError::bad_request)?;
 
-    let post = state
+    let mut post = state
         .plugin_registry
         .filter_post_published(post)
         .await
-        .map_err(|e| {
-            tracing::error!("Post was not published: {e:#}");
-            StatusCode::INTERNAL_SERVER_ERROR
+        .map_err(|e| match e.downcast_ref::<PostRejected>() {
+            Some(PostRejected(reason)) => {
+                ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, reason.clone())
+            }
+            None => ApiError::internal(format!("{e:#}")),
         })?;
+    // Plugins can change the fields
+    post.fields = content_type
+        .clean_values(&post.fields)
+        .map_err(|e| ApiError::internal(format!("A plugin set an invalid value: {e}")))?;
 
     let post = state
         .app_state
@@ -197,39 +215,57 @@ pub async fn update_post<
     State(state): State<Arc<ExtendedAppState<PR, UR, SB>>>,
     Extension(current_user): Extension<Arc<crate::auth::middleware::CurrentUser>>,
     axum::Json(payload): axum::Json<UpdatePostRequest>,
-) -> Result<Json<PostResponse>, StatusCode> {
+) -> Result<Json<PostResponse>, ApiError> {
     let id_num: i64 = match id.parse() {
         Ok(num) => num,
-        Err(_) => return Err(StatusCode::BAD_REQUEST),
+        Err(_) => return Err(StatusCode::BAD_REQUEST.into()),
     };
 
     // Get existing post
     let existing_post = match state.app_state.post_repository.find_by_id(&id_num).await {
         Ok(Some(post)) => post,
-        Ok(None) => return Err(StatusCode::NOT_FOUND),
-        Err(_) => return Err(StatusCode::INTERNAL_SERVER_ERROR),
+        Ok(None) => return Err(StatusCode::NOT_FOUND.into()),
+        Err(_) => return Err(StatusCode::INTERNAL_SERVER_ERROR.into()),
     };
 
     // Check if user is author or admin
     if !current_user.is_author_or_admin(existing_post.author_id) {
-        return Err(StatusCode::FORBIDDEN);
+        return Err(StatusCode::FORBIDDEN.into());
     }
 
     // Use current user ID from context
     let user_id = current_user.id;
+
+    let fields = match payload.fields {
+        Some(fields) => content::load(&state.db)
+            .await
+            .map_err(ApiError::internal)?
+            .iter()
+            .find(|t| t.id == existing_post.content_type)
+            .ok_or_else(|| ApiError::bad_request("This content type is not available"))?
+            .clean_values(&fields)
+            .map_err(ApiError::bad_request)?,
+        None => existing_post.fields,
+    };
+    // An empty text removes the value
+    let optional = |new: Option<String>, old: Option<String>| {
+        new.or(old).filter(|value| !value.trim().is_empty())
+    };
 
     // Build updated post
     let updated_post = Post {
         id: existing_post.id,
         title: payload.title.unwrap_or(existing_post.title),
         content: payload.content.unwrap_or(existing_post.content),
-        category: payload.category.or(existing_post.category),
+        category: optional(payload.category, existing_post.category),
         author_id: existing_post.author_id,
-        description: payload.description.or(existing_post.description),
+        description: optional(payload.description, existing_post.description),
         created_at: existing_post.created_at,
         updated_at: existing_post.updated_at, // Placeholder value, actually updated automatically by ActiveModelBehavior
         archived_at: existing_post.archived_at,
         deleted_at: existing_post.deleted_at,
+        content_type: existing_post.content_type,
+        fields,
     };
 
     match state
@@ -245,8 +281,8 @@ pub async fn update_post<
         .await
     {
         Ok(Some(post)) => Ok(Json(PostResponse::from(post))),
-        Ok(None) => Err(StatusCode::NOT_FOUND),
-        Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
+        Ok(None) => Err(StatusCode::NOT_FOUND.into()),
+        Err(e) => Err(ApiError::internal(e)),
     }
 }
 
@@ -648,11 +684,14 @@ pub async fn get_draft<
     let author_id = current_user.id;
 
     let post_id = params.get("post_id").and_then(|s| s.parse::<i64>().ok());
+    let content_type = params
+        .get("content_type")
+        .map_or(content::POST, String::as_str);
 
     match state
         .app_state
         .post_repository
-        .get_draft(post_id, author_id)
+        .get_draft(post_id, content_type, author_id)
         .await
     {
         Ok(Some(draft)) => Ok(Json(PostDraftResponse::from(draft))),
@@ -723,11 +762,14 @@ pub async fn delete_draft<
     let author_id = current_user.id;
 
     let post_id = params.get("post_id").and_then(|s| s.parse::<i64>().ok());
+    let content_type = params
+        .get("content_type")
+        .map_or(content::POST, String::as_str);
 
     match state
         .app_state
         .post_repository
-        .delete_draft(post_id, author_id)
+        .delete_draft(post_id, content_type, author_id)
         .await
     {
         Ok(_) => Ok(StatusCode::NO_CONTENT),

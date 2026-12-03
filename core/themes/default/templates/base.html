@@ -28,8 +28,11 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="site-header wrap">
   <a class="site-title" href="/"{% if page.kind == "home" %} aria-current="page"{% endif %}>{{ site.title }}</a>
-  {%- if categories %}
-  <nav aria-label="Categories">
+  {%- if content_types or categories %}
+  <nav aria-label="Main">
+    {%- for type in content_types %}
+    <a href="{{ type.url }}"{% if page.path == type.url %} aria-current="page"{% endif %}>{{ type.plural_label }}</a>
+    {%- endfor %}
     {%- for category in categories[:5] %}
     <a href="{{ category.url }}"{% if page.path == category.url %} aria-current="page"{% endif %}>{{ category.name }}</a>
     {%- endfor %}

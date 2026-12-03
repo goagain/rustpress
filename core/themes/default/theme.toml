@@ -1,5 +1,5 @@
 name = "Verdigris"
-version = "1.0.0"
+version = "1.1.0"
 description = "A quiet, typographic theme for writing and projects"
 
 [settings.accent]
@@ -32,11 +32,11 @@ label = "Home page headline"
 description = "One or two sentences about you or the site. Uses the site description if empty"
 default = ""
 
-[settings.projects_category]
+[settings.featured_type]
 type = "text"
-label = "Projects category"
-description = "Posts in this category are shown as projects at the top of the home page"
-default = "Projects"
+label = "Featured content type"
+description = "ID of the content type shown at the top of the home page. Leave empty to show only posts"
+default = "project"
 
 [settings.contact_url]
 type = "text"

@@ -1,4 +1,5 @@
 use crate::api::admin_api;
+use crate::api::content_type_controller::get_content_types;
 use crate::api::page_controller::*;
 use crate::api::post_controller::{ApiDoc, *};
 use crate::api::upload_controller::*;
@@ -99,6 +100,7 @@ pub fn create_router<
                 .put(update_user::<PR, UR, SB>)
                 .delete(delete_user::<PR, UR, SB>),
         )
+        .route("/api/content-types", get(get_content_types::<PR, UR, SB>))
         // Upload API
         // POST /api/upload/image - Upload image
         .route("/api/upload/image", post(upload_image::<PR, UR, SB>))
@@ -163,12 +165,12 @@ pub fn create_router<
         // Writing app (React)
         .route("/login", get(serve_spa))
         .route("/write", get(serve_spa))
-        .route("/posts/create", get(serve_spa))
-        .route("/posts/:id/edit", get(serve_spa))
+        .route("/write/*path", get(serve_spa))
         // Public pages, rendered by the active theme
         .route("/", get(home_page::<PR, UR, SB>))
-        .route("/posts/:id", get(post_page::<PR, UR, SB>))
         .route("/category/:slug", get(category_page::<PR, UR, SB>))
+        .route("/:type", get(archive_page::<PR, UR, SB>))
+        .route("/:type/:id", get(entry_page::<PR, UR, SB>))
         .route("/feed.xml", get(feed::<PR, UR, SB>))
         .route("/sitemap.xml", get(sitemap::<PR, UR, SB>))
         .route("/theme/variables.css", get(theme_variables::<PR, UR, SB>))

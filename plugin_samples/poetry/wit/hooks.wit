@@ -1,5 +1,6 @@
 /// Called before a new post is saved. Changes made to the post are kept, unless
-/// an error is returned, which stops the post from being published.
+/// an error is returned, which stops the post from being published. The author
+/// sees the error message. Not called when an existing post is edited.
 /// Requires "post:write".
 interface filter-post-published {
     use posts.{post-draft};

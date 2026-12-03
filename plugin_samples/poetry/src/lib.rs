@@ -20,10 +20,13 @@ use rand::seq::IndexedRandom;
 
 struct Poetry;
 
-/// Starts every new post with a line of a sonnet
+/// Starts every new blog post with a line of a sonnet
 impl Guest for Poetry {
     fn handle(post: &PostDraft) -> Result<(), String> {
         logger::init();
+        if post.content_type() != "post" {
+            return Ok(());
+        }
         let line = SONNET_LINES
             .choose(&mut rand::rng())
             .ok_or("There are no lines to choose from")?;

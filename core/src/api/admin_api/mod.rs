@@ -13,6 +13,7 @@ pub use plugin_controller::*;
 pub use post_controller::*;
 pub use user_controller::*;
 
+use crate::api::content_type_controller::{delete_content_type, put_content_type};
 use crate::api::post_controller::ExtendedAppState;
 use crate::repository::{PostRepository, UserRepository};
 use crate::storage::StorageBackend;
@@ -53,6 +54,13 @@ pub fn create_admin_router<
         // DELETE /api/admin/posts/:id - Delete any post
         .route("/posts", get(get_all_posts::<PR, UR, SB>))
         .route("/posts/:id", delete(admin_delete_post::<PR, UR, SB>))
+        // Content types
+        // PUT /api/admin/content-types/:id - Create or replace a type
+        // DELETE /api/admin/content-types/:id - Delete a type without entries
+        .route(
+            "/content-types/:id",
+            put(put_content_type::<PR, UR, SB>).delete(delete_content_type::<PR, UR, SB>),
+        )
         // Plugin management
         // GET /api/admin/plugins - Get all plugins
         // POST /api/admin/plugins - Install new plugin

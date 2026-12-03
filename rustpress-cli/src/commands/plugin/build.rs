@@ -209,6 +209,11 @@ fn generate_manifest(output_dir: &Path) -> Result<()> {
             }
         }
 
+        // Content types are copied as they are
+        if let Some(content_types) = metadata.get("content-types") {
+            manifest.insert("content_types".to_string(), content_types.clone());
+        }
+
         // Permissions
         if let Some(permissions) = metadata.get("permissions").and_then(|p| p.as_table()) {
             let mut perms_table = toml::value::Table::new();

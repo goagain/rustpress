@@ -11,6 +11,9 @@ pub struct PluginManifest {
     pub permissions: ManifestPermissions,
     /// Plugin configuration
     pub plugin: PluginConfig,
+    /// Content types that exist while the plugin is enabled
+    #[serde(default)]
+    pub content_types: Vec<crate::content::ContentType>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

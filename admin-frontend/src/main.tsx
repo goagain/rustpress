@@ -5,6 +5,7 @@ import { GeneralSettingsPage } from './components/Admin/Settings/GeneralSettings
 import { OpenAISettingsPage } from './components/Admin/Settings/OpenAISettingsPage';
 import { UsersPage } from './components/Admin/UsersPage';
 import { PostsPage } from './components/Admin/PostsPage';
+import { ContentTypesPage } from './components/Admin/ContentTypesPage';
 import { PluginsPage } from './components/Admin/PluginsPage';
 import './index.css';
 
@@ -29,6 +30,7 @@ root.render(
         <Route path="settings/openai" element={<OpenAISettingsPage />} />
         <Route path="users" element={<UsersPage />} />
         <Route path="posts" element={<PostsPage />} />
+        <Route path="content-types" element={<ContentTypesPage />} />
         <Route path="plugins" element={<PluginsPage />} />
       </Route>
     </Routes>

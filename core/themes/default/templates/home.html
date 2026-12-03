@@ -1,39 +1,27 @@
 {% extends "base.html" %}
-{% from "macros.html" import ledger, pager %}
+{% from "macros.html" import cards, ledger, pager %}
 {% block main %}
-{%- set projects_name = theme.projects_category | trim | lower %}
-{%- set projects = get_posts(category=theme.projects_category, limit=6) if projects_name else [] %}
+{%- set featured = get_posts(type=theme.featured_type | trim, limit=6) if theme.featured_type | trim else [] %}
 {%- if page.number == 1 %}
 <h1 class="headline">{{ (theme.headline | trim) or site.description or site.title }}</h1>
-{%- if projects %}
-<section aria-labelledby="projects">
-  <h2 id="projects" class="section-title">Projects</h2>
-  <ul class="projects">
-    {%- for post in projects %}
-    <li>
-      <h3><a href="{{ post.url }}">{{ post.title }}</a></h3>
-      <p>{{ post.excerpt }}</p>
-    </li>
-    {%- endfor %}
-  </ul>
+{%- if featured %}
+<section aria-labelledby="featured">
+  <h2 id="featured" class="section-title">{{ featured[0].type.plural_label }}</h2>
+  {{ cards(featured) }}
 </section>
 {%- endif %}
 {%- else %}
 <h1 class="page-title">{{ site.title }}</h1>
 {%- endif %}
-{%- set writing = namespace(posts=[]) %}
-{%- for post in posts %}
-{%- if not (projects_name and post.category and post.category.name | lower == projects_name) %}
-{%- set writing.posts = writing.posts + [post] %}
-{%- endif %}
-{%- endfor %}
+{%- if posts or not featured %}
 <section aria-labelledby="writing">
   <h2 id="writing" class="section-title">Writing</h2>
-  {%- if writing.posts %}
-  {{ ledger(writing.posts) }}
+  {%- if posts %}
+  {{ ledger(posts) }}
   {%- else %}
   <p class="quiet">Nothing published here yet.</p>
   {%- endif %}
 </section>
+{%- endif %}
 {{ pager(page) }}
 {% endblock %}

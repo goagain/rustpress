@@ -9,6 +9,36 @@ export interface User {
   updated_at: string;
 }
 
+export type FieldType =
+  | 'text'
+  | 'textarea'
+  | 'url'
+  | 'image'
+  | 'number'
+  | 'boolean'
+  | 'date'
+  | 'select'
+  | 'list';
+
+export interface ContentField {
+  name: string;
+  label: string;
+  type: FieldType;
+  required: boolean;
+  description?: string;
+  options: string[];
+}
+
+export interface ContentType {
+  id: string;
+  label: string;
+  plural_label: string;
+  slug: string;
+  fields: ContentField[];
+  /** Plugin that defines the type */
+  plugin?: string;
+}
+
 export interface PostResponse {
   id: string;
   title: string;
@@ -17,6 +47,7 @@ export interface PostResponse {
   author_id: number;
   created_at: string;
   updated_at: string;
+  content_type: string;
 }
 
 export interface LoginRequest {

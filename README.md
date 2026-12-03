@@ -85,6 +85,28 @@ Future enhancements include:
 
 Public pages are rendered on the server by a theme, so search engines and link previews see the full content. Themes contain templates, CSS and settings but no code. See [THEMES.md](THEMES.md) to make one.
 
+## 🧩 Content Types
+
+Besides blog posts, a site can have projects, talks, products or anything else with its own fields and address. A `project` type is included as a starting point for portfolios. Manage types under **Admin > Content types**, or let a plugin define them:
+
+```toml
+[[package.metadata.rustpress.content-types]]
+id = "event"
+label = "Event"
+plural_label = "Events"
+slug = "events"                # /events and /events/<id>
+fields = [
+    { name = "starts_on", label = "Date", type = "date", required = true },
+    { name = "tickets", label = "Tickets", type = "url" },
+]
+```
+
+Field types are `text`, `textarea`, `url`, `image`, `number`, `boolean`, `date`, `select` (with `options`) and `list`. The server checks every value. If a plugin is disabled, its entries are hidden but not deleted.
+
+[`plugin_samples/products`](plugin_samples/products) is an example that adds products with a price and a payment link, and checks them before they are published.
+
+## ✍️ Writing
+
 The React app in `frontend` is only for writing: sign in at `/write`. Set **Site URL** under Admin > Settings to enable the RSS feed (`/feed.xml`), the sitemap and canonical links.
 
 ## 🔌 Plugin System
@@ -202,7 +224,7 @@ Filters run before something happens and can change it. Actions are notification
 
 | Hook | Permission | When |
 |---|---|---|
-| `filter_post_published` | `post:write` | Before a new post is saved. An error stops it from being published |
+| `filter_post_published` | `post:write` | Before a new entry of any content type is saved, but not when one is edited. An error stops it from being published and is shown to the author |
 | `action_ai_token_used` | `ai:usage` | After any plugin uses AI |
 
 ### Security Gatekeeper System

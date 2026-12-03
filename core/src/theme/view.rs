@@ -1,6 +1,7 @@
 //! Data that themes receive
 
 use super::markdown;
+use crate::content::{ContentType, FieldType, POST};
 use crate::dto::Post;
 use minijinja::Value;
 use minijinja::value::Kwargs;
@@ -64,9 +65,47 @@ impl Category {
     }
 }
 
+/// A content type with at least one entry
+#[derive(Debug, Clone, Serialize)]
+pub struct TypeView {
+    pub id: String,
+    pub label: String,
+    pub plural_label: String,
+    pub url: String,
+    pub count: usize,
+}
+
+impl TypeView {
+    pub fn new(content_type: &ContentType) -> Self {
+        Self {
+            id: content_type.id.clone(),
+            label: content_type.label.clone(),
+            plural_label: content_type.plural_label.clone(),
+            url: format!("/{}", content_type.slug),
+            count: 0,
+        }
+    }
+}
+
+/// One content type field with a value
+#[derive(Debug, Clone, Serialize)]
+pub struct FieldView {
+    pub name: String,
+    pub label: String,
+    #[serde(rename = "type")]
+    pub kind: FieldType,
+    pub value: serde_json::Value,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct PostView {
     pub id: i64,
+    #[serde(rename = "type")]
+    pub content_type: TypeView,
+    /// Field values by name
+    pub fields: serde_json::Value,
+    /// The same values with their labels, in the order of the content type
+    pub field_list: Vec<FieldView>,
     pub title: String,
     pub url: String,
     pub excerpt: String,
@@ -80,12 +119,32 @@ pub struct PostView {
 }
 
 impl PostView {
-    pub fn summary(post: &Post) -> Self {
+    pub fn summary(post: &Post, types: &[ContentType]) -> Self {
         let text = markdown::plain_text(&post.content);
+        let definition = definition(post, types);
+        let field_list: Vec<FieldView> = definition
+            .fields
+            .iter()
+            .filter_map(|field| {
+                Some(FieldView {
+                    name: field.name.clone(),
+                    label: field.label.clone(),
+                    kind: field.kind,
+                    value: post.fields.get(&field.name)?.clone(),
+                })
+            })
+            .collect();
         Self {
             id: post.id,
+            content_type: TypeView::new(&definition),
+            fields: field_list
+                .iter()
+                .map(|f| (f.name.clone(), f.value.clone()))
+                .collect::<serde_json::Map<_, _>>()
+                .into(),
+            field_list,
             title: post.title.clone(),
-            url: format!("/posts/{}", post.id),
+            url: entry_url(post, types),
             excerpt: match post.description.as_deref().map(str::trim) {
                 Some(d) if !d.is_empty() => markdown::plain_text(d),
                 _ => markdown::excerpt(&text, 160),
@@ -98,20 +157,33 @@ impl PostView {
         }
     }
 
-    pub fn full(post: &Post) -> Self {
+    pub fn full(post: &Post, types: &[ContentType]) -> Self {
         Self {
             html: Some(Value::from_safe_string(markdown::render(
                 &post.content,
                 &post.title,
             ))),
-            ..Self::summary(post)
+            ..Self::summary(post, types)
         }
     }
 }
 
+fn definition(post: &Post, types: &[ContentType]) -> ContentType {
+    types
+        .iter()
+        .find(|t| t.id == post.content_type)
+        .cloned()
+        .unwrap_or_else(ContentType::post)
+}
+
+/// Public path of an entry, such as `/projects/3`
+pub fn entry_url(post: &Post, types: &[ContentType]) -> String {
+    format!("/{}/{}", definition(post, types).slug, post.id)
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Page {
-    /// "home", "category", "single" or "404"
+    /// "home", "archive", "category", "single" or "404"
     pub kind: &'static str,
     pub title: String,
     pub description: String,
@@ -160,28 +232,46 @@ pub fn categories(posts: &[Post]) -> Vec<Category> {
     result
 }
 
-/// `get_posts(category="Projects", exclude="Notes", limit=4)` for templates
-pub fn get_posts_function(posts: Arc<Vec<Post>>) -> Value {
+/// Content types that have entries, without blog posts
+pub fn types_with_entries(posts: &[Post], types: &[ContentType]) -> Vec<TypeView> {
+    types
+        .iter()
+        .filter(|t| t.id != POST)
+        .map(|t| TypeView {
+            count: posts.iter().filter(|p| p.content_type == t.id).count(),
+            ..TypeView::new(t)
+        })
+        .filter(|t| t.count > 0)
+        .collect()
+}
+
+/// `get_posts(type="project", category="Notes", limit=4)` for templates
+pub fn get_posts_function(posts: Arc<Vec<Post>>, types: Arc<Vec<ContentType>>) -> Value {
     Value::from_function(move |args: Kwargs| -> Result<Value, minijinja::Error> {
+        let content_type: Option<String> = args.get("type")?;
+        let content_type = content_type.unwrap_or_else(|| POST.to_string());
         let category: Option<String> = args.get("category")?;
-        let exclude: Option<String> = args.get("exclude")?;
         let limit: Option<usize> = args.get("limit")?;
         args.assert_all_used()?;
         let category = category.map(|c| slugify(&c));
-        let exclude = exclude.map(|c| slugify(&c)).filter(|c| !c.is_empty());
         let views: Vec<PostView> = posts
             .iter()
             .filter(|p| category.as_ref().is_none_or(|c| in_category(p, c)))
-            .filter(|p| !exclude.as_ref().is_some_and(|c| in_category(p, c)))
+            .filter(|p| p.content_type == content_type)
             .take(limit.unwrap_or(10).min(100))
-            .map(PostView::summary)
+            .map(|p| PostView::summary(p, &types))
             .collect();
         Ok(Value::from_serialize(views))
     })
 }
 
 /// Select one page of items and fill in the pagination links
-pub fn paginate(posts: &[&Post], page: &mut Page, per_page: usize) -> Vec<PostView> {
+pub fn paginate(
+    posts: &[&Post],
+    types: &[ContentType],
+    page: &mut Page,
+    per_page: usize,
+) -> Vec<PostView> {
     let per_page = per_page.clamp(1, 100);
     page.total = posts.len().div_ceil(per_page).max(1);
     page.number = page.number.clamp(1, page.total);
@@ -195,7 +285,7 @@ pub fn paginate(posts: &[&Post], page: &mut Page, per_page: usize) -> Vec<PostVi
         .iter()
         .skip((page.number - 1) * per_page)
         .take(per_page)
-        .map(|p| PostView::summary(p))
+        .map(|p| PostView::summary(p, types))
         .collect()
 }
 
@@ -236,11 +326,35 @@ mod tests {
             number: 2,
             ..Default::default()
         };
-        assert_eq!(paginate(&refs, &mut page, 2).len(), 2);
+        assert_eq!(paginate(&refs, &[], &mut page, 2).len(), 2);
         assert_eq!(page.previous_url.as_deref(), Some("/"));
         assert_eq!(page.next_url.as_deref(), Some("/?page=3"));
         page.number = 99;
-        assert_eq!(paginate(&refs, &mut page, 2).len(), 1);
+        assert_eq!(paginate(&refs, &[], &mut page, 2).len(), 1);
         assert_eq!((page.number, page.next_url), (3, None));
+    }
+
+    #[test]
+    fn entries_show_only_the_fields_of_their_type() {
+        let project: ContentType = serde_json::from_value(serde_json::json!({
+            "id": "project", "label": "Project", "plural_label": "Projects", "slug": "work",
+            "fields": [{ "name": "website", "label": "Website", "type": "url" }],
+        }))
+        .unwrap();
+        let entry = Post {
+            content_type: "project".into(),
+            fields: serde_json::json!({ "website": "https://a.example", "removed": "x" }),
+            ..post(3, None)
+        };
+        let types = [ContentType::post(), project];
+        let view = PostView::summary(&entry, &types);
+        assert_eq!(view.url, "/work/3");
+        assert_eq!(view.fields, serde_json::json!({ "website": "https://a.example" }));
+        assert_eq!(view.field_list[0].label, "Website");
+
+        let blog = Post { content_type: POST.into(), ..post(4, None) };
+        let with_entries = types_with_entries(&[entry, blog], &types);
+        assert_eq!(with_entries.len(), 1);
+        assert_eq!((with_entries[0].url.as_str(), with_entries[0].count), ("/work", 1));
     }
 }

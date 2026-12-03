@@ -17,6 +17,25 @@ impl PostgresPostRepository {
     pub fn new(db: DatabaseConnection) -> Self {
         Self { db: Arc::new(db) }
     }
+
+    /// A user has one draft per existing entry, and one per content type for
+    /// entries that have not been published yet
+    async fn find_draft(
+        &self,
+        post_id: Option<i64>,
+        content_type: &str,
+        author_id: i64,
+    ) -> Result<Option<post_drafts::Model>, sea_orm::DbErr> {
+        let drafts =
+            post_drafts::Entity::find().filter(post_drafts::Column::AuthorId.eq(author_id));
+        let drafts = match post_id {
+            Some(id) => drafts.filter(post_drafts::Column::PostId.eq(id)),
+            None => drafts
+                .filter(post_drafts::Column::PostId.is_null())
+                .filter(post_drafts::Column::ContentType.eq(content_type)),
+        };
+        drafts.one(self.db.as_ref()).await
+    }
 }
 
 #[async_trait]
@@ -53,6 +72,8 @@ impl PostRepository for PostgresPostRepository {
             category: Set(request.category),
             author_id: Set(request.author_id),
             description: Set(request.description),
+            content_type: Set(request.content_type),
+            fields: Set(request.fields),
             // created_at and updated_at are automatically set by ActiveModelBehavior
             // archived_at and deleted_at default to None
             ..Default::default()
@@ -93,7 +114,9 @@ impl PostRepository for PostgresPostRepository {
                     post_id: Set(*id),
                     title: Set(old_model.title.clone()),
                     content: Set(old_model.content.clone()),
-                    category: Set(old_model.category.clone().unwrap_or_else(|| "".to_string())),
+                    category: Set(old_model.category.clone().unwrap_or_default()),
+                    description: Set(old_model.description.clone()),
+                    fields: Set(old_model.fields.clone()),
                     version_number: Set(next_version),
                     created_by: Set(user_id),
                     change_note: Set(change_note),
@@ -107,6 +130,7 @@ impl PostRepository for PostgresPostRepository {
             active_model.content = Set(post.content);
             active_model.category = Set(post.category);
             active_model.description = Set(post.description);
+            active_model.fields = Set(post.fields);
             active_model.author_id = Set(post.author_id);
             // updated_at is automatically updated by ActiveModelBehavior::before_save
             active_model.archived_at = Set(post.archived_at);
@@ -227,10 +251,9 @@ impl PostRepository for PostgresPostRepository {
                     post_id: Set(*post_id),
                     title: Set(post_model.title.clone()),
                     content: Set(post_model.content.clone()),
-                    category: Set(post_model
-                        .category
-                        .clone()
-                        .unwrap_or_else(|| "".to_string())),
+                    category: Set(post_model.category.clone().unwrap_or_default()),
+                    description: Set(post_model.description.clone()),
+                    fields: Set(post_model.fields.clone()),
                     version_number: Set(next_version),
                     created_by: Set(user_id),
                     change_note: Set(Some("Auto-created before restore".to_string())),
@@ -242,7 +265,10 @@ impl PostRepository for PostgresPostRepository {
                 let mut active_model: posts::ActiveModel = post_model.into();
                 active_model.title = Set(version_model.title.clone());
                 active_model.content = Set(version_model.content.clone());
-                active_model.category = Set(Some(version_model.category.clone()));
+                active_model.category =
+                    Set(Some(version_model.category).filter(|c| !c.is_empty()));
+                active_model.description = Set(version_model.description);
+                active_model.fields = Set(version_model.fields);
 
                 let updated = active_model.update(self.db.as_ref()).await?;
                 Ok(Some(Post::from(updated)))
@@ -260,20 +286,9 @@ impl PostRepository for PostgresPostRepository {
         author_id: i64,
         request: SaveDraftRequest,
     ) -> Result<PostDraft, Box<dyn std::error::Error + Send + Sync>> {
-        // Check if draft already exists
-        let existing_draft = if let Some(post_id) = request.post_id {
-            post_drafts::Entity::find()
-                .filter(post_drafts::Column::PostId.eq(post_id))
-                .filter(post_drafts::Column::AuthorId.eq(author_id))
-                .one(self.db.as_ref())
-                .await?
-        } else {
-            post_drafts::Entity::find()
-                .filter(post_drafts::Column::PostId.is_null())
-                .filter(post_drafts::Column::AuthorId.eq(author_id))
-                .one(self.db.as_ref())
-                .await?
-        };
+        let existing_draft = self
+            .find_draft(request.post_id, &request.content_type, author_id)
+            .await?;
 
         if let Some(existing) = existing_draft {
             // Update existing draft
@@ -282,6 +297,7 @@ impl PostRepository for PostgresPostRepository {
             active_model.content = Set(request.content);
             active_model.category = Set(request.category);
             active_model.description = Set(request.description);
+            active_model.fields = Set(request.fields);
             // updated_at is automatically updated by trigger
             let updated = active_model.update(self.db.as_ref()).await?;
             Ok(PostDraft::from(updated))
@@ -293,6 +309,8 @@ impl PostRepository for PostgresPostRepository {
                 content: Set(request.content),
                 category: Set(request.category),
                 description: Set(request.description),
+                content_type: Set(request.content_type),
+                fields: Set(request.fields),
                 author_id: Set(author_id),
                 ..Default::default()
             };
@@ -304,51 +322,27 @@ impl PostRepository for PostgresPostRepository {
     async fn get_draft(
         &self,
         post_id: Option<i64>,
+        content_type: &str,
         author_id: i64,
     ) -> Result<Option<PostDraft>, Box<dyn std::error::Error + Send + Sync>> {
-        let model = if let Some(pid) = post_id {
-            post_drafts::Entity::find()
-                .filter(post_drafts::Column::PostId.eq(pid))
-                .filter(post_drafts::Column::AuthorId.eq(author_id))
-                .one(self.db.as_ref())
-                .await?
-        } else {
-            post_drafts::Entity::find()
-                .filter(post_drafts::Column::PostId.is_null())
-                .filter(post_drafts::Column::AuthorId.eq(author_id))
-                .one(self.db.as_ref())
-                .await?
-        };
-
-        Ok(model.map(PostDraft::from))
+        let draft = self.find_draft(post_id, content_type, author_id).await?;
+        Ok(draft.map(PostDraft::from))
     }
 
     async fn delete_draft(
         &self,
         post_id: Option<i64>,
+        content_type: &str,
         author_id: i64,
     ) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
-        let model = if let Some(pid) = post_id {
-            post_drafts::Entity::find()
-                .filter(post_drafts::Column::PostId.eq(pid))
-                .filter(post_drafts::Column::AuthorId.eq(author_id))
-                .one(self.db.as_ref())
-                .await?
-        } else {
-            post_drafts::Entity::find()
-                .filter(post_drafts::Column::PostId.is_null())
-                .filter(post_drafts::Column::AuthorId.eq(author_id))
-                .one(self.db.as_ref())
-                .await?
-        };
-
-        if let Some(draft) = model {
-            post_drafts::Entity::delete_by_id(draft.id)
-                .exec(self.db.as_ref())
-                .await?;
-            Ok(true)
-        } else {
-            Ok(false)
+        match self.find_draft(post_id, content_type, author_id).await? {
+            Some(draft) => {
+                post_drafts::Entity::delete_by_id(draft.id)
+                    .exec(self.db.as_ref())
+                    .await?;
+                Ok(true)
+            }
+            None => Ok(false),
         }
     }
 
@@ -365,6 +359,18 @@ impl PostRepository for PostgresPostRepository {
         Ok(drafts)
     }
 
+    async fn count_by_type(
+        &self,
+        content_type: &str,
+    ) -> Result<u64, Box<dyn std::error::Error + Send + Sync>> {
+        use sea_orm::PaginatorTrait;
+        Ok(posts::Entity::find()
+            .filter(posts::Column::ContentType.eq(content_type))
+            .filter(posts::Column::DeletedAt.is_null())
+            .count(self.db.as_ref())
+            .await?)
+    }
+
     async fn get_category_stats(
         &self,
     ) -> Result<Vec<(String, i64)>, Box<dyn std::error::Error + Send + Sync>> {
@@ -372,6 +378,7 @@ impl PostRepository for PostgresPostRepository {
 
         let stats = posts::Entity::find()
             .filter(posts::Column::Category.is_not_null())
+            .filter(posts::Column::DeletedAt.is_null())
             .select_only()
             .column(posts::Column::Category)
             .column_as(Expr::col(posts::Column::Category).count(), "count")

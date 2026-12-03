@@ -50,15 +50,21 @@ impl filter_post_published::Guest for Fixture {
             Err(e) => e.code,
         };
         let report = format!(
-            "author={} write={} chat={} categories={categories} models={models} send={chat}",
+            "author={} write={} chat={} categories={categories} models={models} send={chat} type={}",
             post.author_id(),
             permissions::granted("post:write"),
             permissions::granted("ai:chat"),
+            post.content_type(),
         );
 
         post.set_title(&format!("{}!", post.title()));
         post.set_content(&format!("{}\n{report}", post.content()));
         post.set_category(Some(&post.category().unwrap_or("none".to_string())));
+        if post.set_field("stars", Some("not json")).is_ok() {
+            return Err("invalid JSON was accepted".to_string());
+        }
+        post.set_field("copy", post.get_field("stars").as_deref()).map_err(|e| e.message)?;
+        post.set_field("old", None).map_err(|e| e.message)?;
         post.set_description(post.description().map(|d| d.to_uppercase()).as_deref());
         Ok(())
     }

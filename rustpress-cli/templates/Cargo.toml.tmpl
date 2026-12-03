@@ -27,6 +27,15 @@ package-id = "com.example.{{plugin_name}}"
 #   action_ai_token_used    needs "ai:usage"
 hooks = ["filter_post_published"]
 
+# Content types that exist while the plugin is enabled. Field types: text,
+# textarea, url, image, number, boolean, date, select, list
+# [[package.metadata.rustpress.content-types]]
+# id = "event"
+# label = "Event"
+# plural_label = "Events"
+# slug = "events"
+# fields = [{ name = "starts_on", label = "Date", type = "date", required = true }]
+
 [package.metadata.rustpress.permissions]
 # Available: post:write, post:list_category, ai:chat, ai:list_models, ai:usage
 # Granted when the plugin is enabled

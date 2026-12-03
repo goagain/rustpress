@@ -33,9 +33,12 @@ pub trait PostRepository: Send + Sync {
     
     // Draft management
     async fn save_draft(&self, author_id: i64, request: SaveDraftRequest) -> Result<PostDraft, Box<dyn std::error::Error + Send + Sync>>;
-    async fn get_draft(&self, post_id: Option<i64>, author_id: i64) -> Result<Option<PostDraft>, Box<dyn std::error::Error + Send + Sync>>;
-    async fn delete_draft(&self, post_id: Option<i64>, author_id: i64) -> Result<bool, Box<dyn std::error::Error + Send + Sync>>;
+    async fn get_draft(&self, post_id: Option<i64>, content_type: &str, author_id: i64) -> Result<Option<PostDraft>, Box<dyn std::error::Error + Send + Sync>>;
+    async fn delete_draft(&self, post_id: Option<i64>, content_type: &str, author_id: i64) -> Result<bool, Box<dyn std::error::Error + Send + Sync>>;
     async fn get_all_drafts(&self, author_id: i64) -> Result<Vec<PostDraft>, Box<dyn std::error::Error + Send + Sync>>;
+
+    /// Number of entries of a content type that are not deleted
+    async fn count_by_type(&self, content_type: &str) -> Result<u64, Box<dyn std::error::Error + Send + Sync>>;
 
     // Category statistics
     async fn get_category_stats(&self) -> Result<Vec<(String, i64)>, Box<dyn std::error::Error + Send + Sync>>;

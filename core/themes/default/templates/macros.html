@@ -23,3 +23,29 @@
 </nav>
 {%- endif %}
 {%- endmacro %}
+
+{%- macro cards(posts) %}
+<ul class="cards">
+  {%- for post in posts %}
+  <li>
+    {%- set image = post.fields.cover or post.fields.image %}
+    {%- if image %}
+    <a href="{{ post.url }}" tabindex="-1" aria-hidden="true"><img src="{{ image }}" alt="" loading="lazy"></a>
+    {%- endif %}
+    <h3><a href="{{ post.url }}">{{ post.title }}</a></h3>
+    {%- if post.excerpt %}
+    <p>{{ post.excerpt }}</p>
+    {%- endif %}
+  </li>
+  {%- endfor %}
+</ul>
+{%- endmacro %}
+
+{%- macro field_value(field) %}
+{%- if field.type == "url" %}<a href="{{ field.value }}">{{ field.value | replace("https://", "") | replace("http://", "") }}</a>
+{%- elif field.type == "image" %}<img src="{{ field.value }}" alt="" loading="lazy">
+{%- elif field.type == "list" %}{{ field.value | join(", ") }}
+{%- elif field.type == "boolean" %}{{ "Yes" if field.value else "No" }}
+{%- else %}{{ field.value }}
+{%- endif %}
+{%- endmacro %}

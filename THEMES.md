@@ -25,11 +25,12 @@ Templates use [MiniJinja](https://docs.rs/minijinja), which follows Jinja2 synta
 | Page | Templates |
 |---|---|
 | Home | `home.html`, `index.html` |
+| List of a content type | `archive-<type>.html`, `archive.html`, `index.html` |
 | Category | `category-<slug>.html`, `category.html`, `index.html` |
-| Post | `single-<category slug>.html`, `single.html`, `index.html` |
+| Post or other entry | `single-<type>.html`, `single.html`, `index.html` |
 | Not found | `404.html`, `index.html` |
 
-For example, `single-projects.html` gives posts in the "Projects" category their own layout.
+For example, `single-project.html` is used for entries of the content type `project`. Blog posts have the type `post`.
 
 | Variable | Contents |
 |---|---|
@@ -38,14 +39,17 @@ For example, `single-projects.html` gives posts in the "Projects" category their
 | `page` | `kind`, `title`, `description`, `path`, `number`, `total`, `previous_url`, `next_url` |
 | `posts` | Posts on this page of a list |
 | `post` | The current post on a post page |
+| `content_types` | Types with entries, except posts: `id`, `label`, `plural_label`, `url`, `count` |
 | `categories` | `name`, `slug`, `url`, `count`, most used first |
 | `variables_url` | Stylesheet with the color settings |
 
-A post has `id`, `title`, `url`, `excerpt`, `category`, `date`, `updated`, `reading_minutes` and, on its own page, `html` (already sanitized).
+A post has `id`, `type`, `title`, `url`, `excerpt`, `category`, `date`, `updated`, `reading_minutes` and, on its own page, `html` (already sanitized).
+
+The fields of its content type are in `post.fields`, for example `post.fields.website`. Fields without a value are missing. To show fields without knowing them, loop over `post.field_list`, where each item has `name`, `label`, `type` and `value`. Links and images are checked by the server, so they are safe to use in `href` and `src`.
 
 | Function | Purpose |
 |---|---|
-| `get_posts(category=, exclude=, limit=)` | Fetch posts, newest first |
+| `get_posts(type=, category=, limit=)` | Fetch entries, newest first. The type is `post` if not given |
 | `asset("style.css")` | URL of an asset, with a version for caching |
 | `value \| date("%Y-%m-%d")` | Format a date |
 

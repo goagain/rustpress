@@ -1,0 +1,33 @@
+{% extends "single.html" %}
+{% block meta %}
+{%- if post.excerpt and post.excerpt != post.title %}
+<p class="lede">{{ post.excerpt }}</p>
+{%- endif %}
+{%- if post.fields.website or post.fields.repository %}
+<p class="actions">
+  {%- if post.fields.website %}
+  <a class="button" href="{{ post.fields.website }}">Visit website</a>
+  {%- endif %}
+  {%- if post.fields.repository %}
+  <a href="{{ post.fields.repository }}">View source code</a>
+  {%- endif %}
+</p>
+{%- endif %}
+{%- if post.fields.technologies %}
+<p class="meta">{{ post.fields.technologies | join(", ") }}</p>
+{%- endif %}
+{% endblock %}
+{% block fields %}
+{%- if post.fields.cover %}
+<img class="cover" src="{{ post.fields.cover }}" alt="">
+{%- endif %}
+{%- set known = ["website", "repository", "technologies", "cover"] %}
+{%- set rest = post.field_list | rejectattr("name", "in", known) | list %}
+{%- if rest %}
+<dl class="fields">
+  {%- for field in rest %}
+  <div><dt>{{ field.label }}</dt><dd>{{ field_value(field) }}</dd></div>
+  {%- endfor %}
+</dl>
+{%- endif %}
+{% endblock %}

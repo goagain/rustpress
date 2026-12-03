@@ -11,7 +11,8 @@ export function AdminPanel({ children }: AdminPanelProps) {
   const tabs = [
     { id: 'settings', label: 'Settings', path: '/settings/general' },
     { id: 'users', label: 'Users', path: '/users' },
-    { id: 'posts', label: 'Posts', path: '/posts' },
+    { id: 'posts', label: 'Content', path: '/posts' },
+    { id: 'content-types', label: 'Content types', path: '/content-types' },
     { id: 'plugins', label: 'Plugins', path: '/plugins' },
   ];
 
@@ -26,6 +27,7 @@ export function AdminPanel({ children }: AdminPanelProps) {
     if (path.includes('/settings')) return 'settings';
     if (path.includes('/users')) return 'users';
     if (path.includes('/posts')) return 'posts';
+    if (path.includes('/content-types')) return 'content-types';
     if (path.includes('/plugins')) return 'plugins';
     return 'settings';
   };

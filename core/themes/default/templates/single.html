@@ -1,25 +1,47 @@
 {% extends "base.html" %}
+{% from "macros.html" import field_value %}
 {% block main %}
 <article class="post">
   <header>
     <h1>{{ post.title }}</h1>
+    {%- block meta %}
     <p class="meta">
+      {%- if post.type.id == "post" %}
       <time datetime="{{ post.date }}">{{ post.date | date("%Y-%m-%d") }}</time>
+      {%- else %}
+      <a href="{{ post.type.url }}">{{ post.type.plural_label }}</a>
+      {%- endif %}
       {%- if post.category %}
       <a href="{{ post.category.url }}">{{ post.category.name }}</a>
       {%- endif %}
+      {%- if post.type.id == "post" %}
       <span>{{ post.reading_minutes }} min read</span>
+      {%- endif %}
     </p>
+    {%- endblock %}
   </header>
+  {%- block fields %}
+  {%- if post.field_list %}
+  <dl class="fields">
+    {%- for field in post.field_list %}
+    <div><dt>{{ field.label }}</dt><dd>{{ field_value(field) }}</dd></div>
+    {%- endfor %}
+  </dl>
+  {%- endif %}
+  {%- endblock %}
   <div class="prose">
 {{ post.html }}
   </div>
 </article>
-{%- set more = get_posts(category=post.category.name, limit=4) if post.category else get_posts(limit=4) %}
+{%- if post.category %}
+{%- set more = get_posts(type=post.type.id, category=post.category.name, limit=4) %}
+{%- else %}
+{%- set more = get_posts(type=post.type.id, limit=4) %}
+{%- endif %}
 {%- set others = more | rejectattr("id", "eq", post.id) | list %}
 {%- if others %}
 <aside class="more" aria-labelledby="more">
-  <h2 id="more" class="section-title">{{ "More in " ~ post.category.name if post.category else "More writing" }}</h2>
+  <h2 id="more" class="section-title">More {{ "in " ~ post.category.name if post.category else post.type.plural_label | lower }}</h2>
   <ul>
     {%- for other in others[:3] %}
     <li><a href="{{ other.url }}">{{ other.title }}</a></li>
