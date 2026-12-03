@@ -52,6 +52,14 @@ impl HookRegistry {
                 description: "Called to store files outside this server",
             },
         );
+        map.insert(
+            "delete_media".into(),
+            HookDef {
+                name: "delete_media",
+                required_perm: Some("media:store"),
+                description: "Called when an administrator deletes a file that the plugin stored",
+            },
+        );
 
         // To add a hook, add an interface to wit/hooks.wit, export it from the
         // plugin-host world, and call it from PluginRegistry.

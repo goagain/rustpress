@@ -1,4 +1,4 @@
-use crate::storage::{StorageBackend, StorageResult};
+use crate::storage::{StorageBackend, StorageResult, StoredFile};
 use async_trait::async_trait;
 use std::path::PathBuf;
 
@@ -32,13 +32,21 @@ impl StorageBackend for LocalStorage {
         Ok(tokio::fs::read(self.directory.join(name)).await?)
     }
 
-    async fn list_files(&self) -> StorageResult<Vec<(String, u64)>> {
+    async fn delete_file(&self, name: &str) -> StorageResult<()> {
+        Ok(tokio::fs::remove_file(self.directory.join(name)).await?)
+    }
+
+    async fn list_files(&self) -> StorageResult<Vec<StoredFile>> {
         let mut files = Vec::new();
         let mut entries = tokio::fs::read_dir(&self.directory).await?;
         while let Some(entry) = entries.next_entry().await? {
             let metadata = entry.metadata().await?;
             if let (true, Ok(name)) = (metadata.is_file(), entry.file_name().into_string()) {
-                files.push((name, metadata.len()));
+                files.push(StoredFile {
+                    name,
+                    size: metadata.len(),
+                    modified: metadata.modified()?,
+                });
             }
         }
         Ok(files)

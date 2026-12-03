@@ -3,9 +3,9 @@
 use crate::ai::AiService;
 use crate::dto::CreatePostRequest;
 use crate::plugin::engine::{CALL_TIMEOUT, CompiledPlugin, PluginEngine};
-use crate::media::MediaUpload;
+use crate::media::{MediaDeletion, MediaUpload};
 use crate::plugin::exports::rustpress::plugin::{
-    action_ai_token_used, filter_post_published, store_media,
+    action_ai_token_used, delete_media, filter_post_published, store_media,
 };
 use crate::plugin::hook_registry::HookRegistry;
 use crate::plugin::loaded_plugin::LoadedPlugin;
@@ -789,6 +789,33 @@ impl PluginRegistry {
         }
     }
 
+    /// Ask a plugin how to delete a file that it stored
+    pub async fn delete_media(
+        &self,
+        plugin: &LoadedPlugin,
+        deletion: MediaDeletion,
+    ) -> anyhow::Result<MediaDeletion> {
+        const HOOK: &str = "delete_media";
+        let call = async {
+            let (mut store, instance) = self.instantiate(plugin, HOOK).await?;
+            let guest =
+                delete_media::GuestIndices::new(&plugin.component)?.load(&mut store, &instance)?;
+            let deletion = store.data_mut().table.push(deletion)?;
+            let result = guest
+                .call_handle(&mut store, Resource::new_borrow(deletion.rep()))
+                .await?;
+            anyhow::Ok(result.map(|()| store.data_mut().table.delete(deletion)))
+        };
+        match with_timeout(call).await {
+            Ok(Ok(deletion)) => Ok(deletion?),
+            Ok(Err(reason)) => Err(anyhow::Error::msg(reason)),
+            Err(e) => {
+                tracing::error!("Plugin {} failed in {HOOK}: {e:#}", plugin.plugin_id);
+                anyhow::bail!("The plugin {} crashed", plugin.plugin_id)
+            }
+        }
+    }
+
     /// Use changed settings from now on
     pub async fn apply_settings(&self, plugin_id: &str, settings: PluginSettings) {
         let settings = Arc::new(settings);
@@ -873,6 +900,7 @@ mod tests {
     const FIXTURES: &[(&str, &[u8])] = &[
         ("1.0", include_bytes!("../../plugin-api-tests/1.0.wasm")),
         ("1.1", include_bytes!("../../plugin-api-tests/1.1.wasm")),
+        ("1.2", include_bytes!("../../plugin-api-tests/1.2.wasm")),
     ];
 
     fn manifest(id: &str, api: &str, hooks: &str) -> crate::dto::plugin::PluginManifest {
@@ -1009,6 +1037,19 @@ mod tests {
             assert_eq!(upload.url, "https://s3.example/put/a.png?7", "API {api}");
             assert_eq!(upload.headers["X-Type"], "image/png");
             assert_eq!(upload.public_url, "https://s3.example/a.png");
+
+            if *api == "1.1" {
+                continue;
+            }
+            let delete = async |name: &str| {
+                let deletion = MediaDeletion { name: name.to_string(), ..Default::default() };
+                registry.delete_media(&plugin, deletion).await
+            };
+            let deletion = delete("a.png").await.unwrap();
+            assert_eq!(deletion.url, "https://s3.example/delete/a.png", "API {api}");
+            assert_eq!(deletion.headers["X-Delete"], "yes");
+            let refused = delete("keep.png").await.unwrap_err();
+            assert_eq!(refused.to_string(), "this file is kept");
         }
     }
 

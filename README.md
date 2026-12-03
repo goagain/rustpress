@@ -122,7 +122,7 @@ The React app in `frontend` is only for writing: sign in at `/write`. Set **Site
 
 ## 🖼️ Media
 
-Uploaded files are stored on the server. The plugin [S3 Storage](https://github.com/rustpress/s3-storage) stores them in Amazon S3, Cloudflare R2 or another compatible service instead, and the browser sends them there directly. **Admin > Media** tests the connection, moves existing files, and switches to another CDN. Entries always use `/uploads/<name>`, so they never have to be edited for this.
+Uploaded files are stored on the server. The plugin [S3 Storage](https://github.com/rustpress/s3-storage) stores them in Amazon S3, Cloudflare R2 or another compatible service instead, and the browser sends them there directly. **Admin > Media** lists all files with the entries that use them and can delete them. It also tests the connection, moves existing files, and switches to another CDN. Entries always use `/uploads/<name>`, so they never have to be edited for this.
 
 HTML, SVG and other files that can contain scripts cannot be uploaded.
 
@@ -249,6 +249,7 @@ Filters run before something happens and can change it. Actions are notification
 | `filter_post_published` | `post:write` | Before a new entry of any content type is saved, but not when one is edited. An error stops it from being published and is shown to the author |
 | `action_ai_token_used` | `ai:usage` | After any plugin uses AI |
 | `store_media` | `media:store` | When a file is uploaded or moved. The plugin returns where to send it and where it can be read. Needs plugin API 1.1 |
+| `delete_media` | `media:store` | When an administrator deletes a file that the plugin stored. The plugin returns where to send the request. Needs plugin API 1.2 |
 
 ### Security Gatekeeper System
 
@@ -298,7 +299,7 @@ export!(Plugin);
 
 Plugins built for 1.0 keep working on every 1.x server. This holds because 1.x releases only add functions, every hook is optional, and data is passed as resources with methods rather than records. The rules are in [`wit/world.wit`](wit/world.wit), and `cargo test` checks them by loading [plugins compiled for past versions](core/plugin-api-tests).
 
-Version 1.1 added settings and the hook `store_media`.
+Version 1.1 added settings and the hook `store_media`. Version 1.2 added the hook `delete_media`.
 
 A plugin that needs a newer API than the server provides is refused on upload, with a message asking to update RustPress.
 

@@ -2,15 +2,16 @@
 
 use crate::api::error::ApiError;
 use crate::api::post_controller::ExtendedAppState;
+use crate::auth::middleware::CurrentUser;
 use crate::dto::plugin::PluginManifest;
 use crate::entity::plugins;
-use crate::media::{self, BatchResult, LocalFiles, MediaError};
+use crate::media::{self, BatchResult, LocalFiles, MediaError, MediaPage};
 use crate::plugin::settings::{self, PluginSettings, SettingDefinition, SettingKind};
 use crate::repository::{PostRepository, UserRepository};
 use crate::storage::StorageBackend;
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Extension, Path, Query, State},
     http::StatusCode,
 };
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
@@ -113,6 +114,34 @@ pub async fn update_media_addresses<PR: PostRepository, UR: UserRepository, SB: 
     let result =
         media::update_addresses(&state.db, &state.plugin_registry, request.after).await?;
     Ok(Json(result))
+}
+
+#[derive(Deserialize)]
+pub struct ListRequest {
+    page: Option<usize>,
+    #[serde(default)]
+    unused: bool,
+}
+
+/// GET /api/admin/media/files?page=1&unused=true
+pub async fn list_media_files<PR: PostRepository, UR: UserRepository, SB: StorageBackend>(
+    State(state): AppState<PR, UR, SB>,
+    Query(request): Query<ListRequest>,
+) -> Result<Json<MediaPage>, ApiError> {
+    let page = request.page.unwrap_or(1);
+    let files = media::list(&state.db, &*state.storage, page, request.unused).await?;
+    Ok(Json(files))
+}
+
+/// DELETE /api/admin/media/files/:name
+pub async fn delete_media_file<PR: PostRepository, UR: UserRepository, SB: StorageBackend>(
+    State(state): AppState<PR, UR, SB>,
+    Extension(user): Extension<Arc<CurrentUser>>,
+    Path(name): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    media::delete(&state.db, &state.plugin_registry, &*state.storage, &name).await?;
+    tracing::info!("{} deleted the file {name:?}", user.username);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Serialize)]
