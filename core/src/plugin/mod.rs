@@ -1,28 +1,56 @@
 //! Plugin system implementation
+//!
+//! The interface between the server and plugins is defined in `wit/`. Read the
+//! compatibility rules in `wit/world.wit` before changing it.
 
 pub mod engine;
 pub mod hook_registry;
 pub mod host;
 pub mod loaded_plugin;
 pub mod registry;
-pub mod types;
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use wasmtime::{StoreLimits, StoreLimitsBuilder};
 use wasmtime_wasi::{ResourceTable, WasiCtx};
 
-use crate::{ai::AiService, plugin::registry::PluginRegistry};
+use crate::ai::AiService;
+use crate::dto::plugin::PluginManifest;
+use crate::plugin::registry::PluginRegistry;
 
 wasmtime::component::bindgen!({
-    world: "plugin-world",
+    world: "plugin-host",
     path: "../wit",
     imports: { default: async | trappable },
     exports: { default: async },
+    with: {
+        "rustpress:plugin/posts/post-draft": crate::dto::CreatePostRequest,
+        "rustpress:plugin/ai/chat-request": crate::dto::ChatCompletionRequest,
+        "rustpress:plugin/ai/chat-response": crate::dto::ChatCompletionResponse,
+        "rustpress:plugin/ai/token-usage": TokenUsage,
+    },
 });
+
+/// Plugin API provided by this server. Must match the version in `wit/world.wit`.
+pub const API_VERSION: (u32, u32) = (1, 0);
 
 /// Maximum size of a plugin's linear memory.
 const MAX_MEMORY_BYTES: usize = 64 * 1024 * 1024;
+
+/// Maximum number of host objects a plugin can hold at once.
+const MAX_RESOURCES: usize = 100;
+
+/// One completed AI call, passed to `action_ai_token_used`
+#[derive(Debug, Clone)]
+pub struct TokenUsage {
+    pub plugin_id: String,
+    pub model: String,
+    pub operation: String,
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub total_tokens: u64,
+}
 
 pub struct PluginHostState {
     limits: StoreLimits,
@@ -31,7 +59,7 @@ pub struct PluginHostState {
     ctx: WasiCtx,
     table: ResourceTable,
     plugin_id: String,
-    granted_permissions: std::collections::HashSet<String>,
+    granted_permissions: HashSet<String>,
     db: Arc<sea_orm::DatabaseConnection>,
     plugin_registry: Arc<PluginRegistry>,
     ai_service: Option<Arc<AiService>>,
@@ -42,21 +70,21 @@ impl PluginHostState {
     pub fn new(
         plugin_id: String,
         hook: String,
-        granted_permissions: std::collections::HashSet<String>,
+        granted_permissions: HashSet<String>,
         db: Arc<sea_orm::DatabaseConnection>,
         plugin_registry: &PluginRegistry,
         ai_service: Option<Arc<AiService>>,
     ) -> Self {
-        let ctx = wasmtime_wasi::WasiCtxBuilder::new()
-            .inherit_stderr()
-            .inherit_stdout()
-            .build();
-        let table = ResourceTable::new();
+        let mut table = ResourceTable::new();
+        table.set_max_capacity(MAX_RESOURCES);
 
         Self {
             limits: plugin_limits(),
             hook,
-            ctx,
+            ctx: wasmtime_wasi::WasiCtxBuilder::new()
+                .inherit_stderr()
+                .inherit_stdout()
+                .build(),
             table,
             plugin_id,
             granted_permissions,
@@ -66,8 +94,19 @@ impl PluginHostState {
         }
     }
 
-    pub fn get_plugin_registry(&self) -> Arc<crate::plugin::registry::PluginRegistry> {
-        self.plugin_registry.clone()
+    /// Check a permission, describing the problem for the plugin if it is missing
+    fn require(&self, permission: &str) -> Result<(), rustpress::plugin::types::Error> {
+        if self.granted_permissions.contains(permission) {
+            Ok(())
+        } else {
+            Err(host::error(
+                "permission-denied",
+                format!(
+                    "Plugin '{}' does not have the '{permission}' permission",
+                    self.plugin_id
+                ),
+            ))
+        }
     }
 }
 
@@ -90,10 +129,30 @@ fn plugin_limits() -> StoreLimits {
         .build()
 }
 
+/// Check that this server provides the API version a plugin was built for.
+pub fn check_api_version(manifest: &PluginManifest) -> Result<(), String> {
+    let (major, minor) = API_VERSION;
+    let api = &manifest.plugin.api;
+    let parsed = api
+        .split_once('.')
+        .and_then(|(a, b)| Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?)));
+    match parsed {
+        None => Err(format!("Invalid plugin API version {api:?}")),
+        Some((m, n)) if m > major || (m == major && n > minor) => Err(format!(
+            "This plugin needs plugin API {api}, but this server provides {major}.{minor}. \
+             Update RustPress to use it"
+        )),
+        Some((m, _)) if m < major => Err(format!(
+            "This plugin was built for plugin API {api}, which this server no longer supports"
+        )),
+        Some(_) => Ok(()),
+    }
+}
+
 /// Check that every hook exists and that the manifest declares the permission
 /// it needs, so a plugin cannot receive data it never asked for.
 pub fn validate_plugin_hooks(
-    manifest: &crate::dto::plugin::PluginManifest,
+    manifest: &PluginManifest,
 ) -> Result<(), hook_registry::HookValidationError> {
     use hook_registry::{HookRegistry, HookValidationError};
 
@@ -113,4 +172,35 @@ pub fn validate_plugin_hooks(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(api: &str) -> Result<(), String> {
+        let manifest = format!(
+            "[package]\nid = \"a\"\nname = \"a\"\nversion = \"1.0.0\"\n[plugin]\napi = {api:?}\n"
+        );
+        check_api_version(&toml::from_str(&manifest).unwrap())
+    }
+
+    #[test]
+    fn api_version_matches_the_wit_package() {
+        let (major, minor) = API_VERSION;
+        let package = format!("package rustpress:plugin@{major}.{minor}.");
+        assert!(include_str!("../../../wit/world.wit").contains(&package));
+    }
+
+    #[test]
+    fn incompatible_api_versions_are_explained() {
+        let (major, minor) = API_VERSION;
+        assert!(check(&format!("{major}.0")).is_ok());
+        assert!(check(&format!("{major}.{minor}")).is_ok());
+        let newer = check(&format!("{major}.{}", minor + 1)).unwrap_err();
+        assert!(newer.contains("Update RustPress"), "{newer}");
+        assert!(check(&format!("{}.0", major + 1)).is_err());
+        assert!(check("0.9").unwrap_err().contains("no longer"));
+        assert!(check("latest").is_err());
+    }
 }

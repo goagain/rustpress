@@ -1,27 +1,78 @@
-use crate::plugin::rustpress::plugin::posts::*;
-use crate::repository::post_repository::PostRepository;
+//! Post functions for plugins
 
-impl Host for super::super::PluginHostState {
-    async fn list_categories(&mut self) -> anyhow::Result<Vec<String>> {
-        // The WIT signature has no error case, so denial returns an empty list
-        if !self.granted_permissions.contains("post:list_category") {
-            tracing::warn!(
-                "Plugin '{}' does not have 'post:list_category' permission",
-                self.plugin_id
-            );
-            return Ok(vec![]);
+use super::error;
+use crate::dto::CreatePostRequest;
+use crate::plugin::PluginHostState;
+use crate::plugin::rustpress::plugin::posts::{Host, HostPostDraft};
+use crate::plugin::rustpress::plugin::types::Error;
+use crate::repository::{PostRepository, PostgresPostRepository};
+use wasmtime::Result;
+use wasmtime::component::Resource;
+
+impl Host for PluginHostState {
+    async fn list_categories(&mut self) -> Result<Result<Vec<String>, Error>> {
+        if let Err(e) = self.require("post:list_category") {
+            return Ok(Err(e));
         }
+        let repository = PostgresPostRepository::new(self.db.as_ref().clone());
+        match repository.get_category_stats().await {
+            Ok(mut categories) => {
+                categories.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+                Ok(Ok(categories.into_iter().map(|(name, _)| name).collect()))
+            }
+            Err(e) => {
+                tracing::error!("Failed to list categories for a plugin: {e}");
+                Ok(Err(error("failed", "Could not load categories")))
+            }
+        }
+    }
+}
 
-        let repo = crate::repository::PostgresPostRepository::new(self.db.as_ref().clone());
-        let mut categories = repo
-            .get_category_stats()
-            .await
-            .map_err(|e| anyhow::anyhow!(e))?;
+type Draft = Resource<CreatePostRequest>;
 
-        categories.sort_by(|a, b| b.1.cmp(&a.1));
-        Ok(categories
-            .iter()
-            .map(|(category, _count)| category.clone())
-            .collect())
+impl HostPostDraft for PluginHostState {
+    async fn title(&mut self, this: Draft) -> Result<String> {
+        Ok(self.table.get(&this)?.title.clone())
+    }
+
+    async fn set_title(&mut self, this: Draft, value: String) -> Result<()> {
+        self.table.get_mut(&this)?.title = value;
+        Ok(())
+    }
+
+    async fn content(&mut self, this: Draft) -> Result<String> {
+        Ok(self.table.get(&this)?.content.clone())
+    }
+
+    async fn set_content(&mut self, this: Draft, value: String) -> Result<()> {
+        self.table.get_mut(&this)?.content = value;
+        Ok(())
+    }
+
+    async fn category(&mut self, this: Draft) -> Result<Option<String>> {
+        Ok(self.table.get(&this)?.category.clone())
+    }
+
+    async fn set_category(&mut self, this: Draft, value: Option<String>) -> Result<()> {
+        self.table.get_mut(&this)?.category = value;
+        Ok(())
+    }
+
+    async fn description(&mut self, this: Draft) -> Result<Option<String>> {
+        Ok(self.table.get(&this)?.description.clone())
+    }
+
+    async fn set_description(&mut self, this: Draft, value: Option<String>) -> Result<()> {
+        self.table.get_mut(&this)?.description = value;
+        Ok(())
+    }
+
+    async fn author_id(&mut self, this: Draft) -> Result<i64> {
+        Ok(self.table.get(&this)?.author_id)
+    }
+
+    async fn drop(&mut self, this: Draft) -> Result<()> {
+        self.table.delete(this)?;
+        Ok(())
     }
 }

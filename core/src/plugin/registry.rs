@@ -1,16 +1,17 @@
 //! Plugin Registry - Manages loaded plugins and their hook mappings
 
 use crate::ai::AiService;
-use crate::plugin::engine::{CALL_TIMEOUT, PluginEngine};
-use crate::plugin::exports::rustpress::plugin::event_handler::{
-    OnPostPublishedData, PluginActionEvent, PluginFilterEvent,
-};
+use crate::dto::CreatePostRequest;
+use crate::plugin::engine::{CALL_TIMEOUT, CompiledPlugin, PluginEngine};
+use crate::plugin::exports::rustpress::plugin::{action_ai_token_used, filter_post_published};
 use crate::plugin::hook_registry::HookRegistry;
 use crate::plugin::loaded_plugin::LoadedPlugin;
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
+use crate::plugin::{PluginHostState, TokenUsage};
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::RwLock;
+use wasmtime::component::Resource;
 
 /// Permissions an administrator has granted, if any were stored
 fn stored_permissions(plugin: &crate::entity::plugins::Model) -> Option<HashSet<String>> {
@@ -75,12 +76,7 @@ impl PluginRegistry {
             return Err("RPK manifest does not match the installed plugin".into());
         }
 
-        // Compilation is CPU-heavy, so keep it off the async threads
-        let engine = self.engine.clone();
-        let component = tokio::task::spawn_blocking(move || {
-            wasmtime::component::Component::from_binary(engine.get_engine(), &package.wasm)
-        })
-        .await??;
+        let component = self.compile(manifest.clone(), package.wasm).await?;
 
         // Get registered hooks
         let registered_hooks = manifest.plugin.hooks.clone();
@@ -93,11 +89,39 @@ impl PluginRegistry {
             plugin_id: manifest.package.id.clone(),
             version: manifest.package.version.clone(),
             registered_hooks: registered_hooks.clone(),
-            component: Some(component),
+            component,
             granted_permissions,
         };
 
         Ok(loaded_plugin)
+    }
+
+    /// Compile on a blocking thread, since it takes a lot of CPU time
+    async fn compile(
+        &self,
+        manifest: crate::dto::plugin::PluginManifest,
+        wasm: Vec<u8>,
+    ) -> anyhow::Result<CompiledPlugin> {
+        let engine = self.engine.clone();
+        tokio::task::spawn_blocking(move || engine.compile(&manifest, &wasm)).await?
+    }
+
+    /// Check that a package can run on this server, without installing it
+    pub async fn check_package(&self, rpk_data: &[u8]) -> anyhow::Result<()> {
+        let package = crate::rpk::parse_rpk(rpk_data).map_err(|e| anyhow::anyhow!(e))?;
+        self.compile(package.manifest, package.wasm).await?;
+        Ok(())
+    }
+
+    /// Check that an installed plugin can run on this server
+    pub async fn check_installed(&self, plugin_id: &str, version: &str) -> anyhow::Result<()> {
+        let path = self
+            .rpk_processor
+            .install_dir()
+            .join(format!("{plugin_id}-{version}.rpk"));
+        let data = std::fs::read(&path)
+            .map_err(|_| anyhow::anyhow!("The plugin file is missing. Install it again"))?;
+        self.check_package(&data).await
     }
 
     /// Register a plugin with the registry
@@ -550,152 +574,81 @@ impl PluginRegistry {
         Ok(new_permissions)
     }
 
-    fn new_state(
+    /// Create an isolated instance of a plugin to handle one hook call
+    async fn instantiate(
         &self,
         plugin: &LoadedPlugin,
         hook: &str,
-    ) -> anyhow::Result<super::PluginHostState> {
-        Ok(super::PluginHostState::new(
+    ) -> anyhow::Result<(
+        wasmtime::Store<PluginHostState>,
+        wasmtime::component::Instance,
+    )> {
+        let mut store = self.engine.new_store(PluginHostState::new(
             plugin.plugin_id.clone(),
             hook.to_string(),
             plugin.granted_permissions.clone(),
             self.db.clone(),
-            &self,
+            self,
             self.ai_service.clone(),
-        ))
+        ))?;
+        let instance = plugin.component.instantiate_async(&mut store).await?;
+        Ok((store, instance))
     }
 
-    pub async fn get_bindings(
+    /// Let plugins change a post before it is saved. An error from any plugin
+    /// stops the post from being published.
+    pub async fn filter_post_published(
         &self,
-        plugin: &LoadedPlugin,
-        hook: &str,
-    ) -> anyhow::Result<(wasmtime::Store<super::PluginHostState>, super::PluginWorld)> {
-        let linker = self.engine.get_linker();
-        let state = self.new_state(plugin, hook)?;
-        let component = plugin.component.as_ref().unwrap();
-        let mut store = self.engine.new_store(state)?;
-        let bindings =
-            super::PluginWorld::instantiate_async(&mut store, component, &linker).await?;
-
-        Ok((store, bindings))
-    }
-    pub async fn call_filter_hook(
-        &self,
-        hook_name: &str,
-        data: &PluginFilterEvent,
-    ) -> anyhow::Result<PluginFilterEvent> {
-        let plugins = self.get_plugins_for_hook(hook_name).await;
-        tracing::info!(
-            "Calling filter hook {} with data: {:?} and {} plugins",
-            hook_name,
-            data,
-            &plugins.len()
-        );
-        for plugin in &plugins {
-            tracing::info!("Plugin: {:?}", plugin.plugin_id);
-        }
-
-        let mut modified_data = data.clone();
-        for plugin in plugins {
+        mut post: CreatePostRequest,
+    ) -> anyhow::Result<CreatePostRequest> {
+        const HOOK: &str = "filter_post_published";
+        for plugin in self.get_plugins_for_hook(HOOK).await {
+            tracing::debug!("Calling {HOOK} in plugin {}", plugin.plugin_id);
             let call = async {
-                let (store, bindings) = self.get_bindings(&plugin, hook_name).await?;
-                bindings
-                    .rustpress_plugin_event_handler()
-                    .call_handle_filter(store, &modified_data)
+                let (mut store, instance) = self.instantiate(&plugin, HOOK).await?;
+                let guest = filter_post_published::GuestIndices::new(&plugin.component)?
+                    .load(&mut store, &instance)?;
+                let draft = store.data_mut().table.push(post)?;
+                let borrowed = Resource::new_borrow(draft.rep());
+                guest
+                    .call_handle(&mut store, borrowed)
+                    .await?
+                    .map_err(anyhow::Error::msg)?;
+                anyhow::Ok(store.data_mut().table.delete(draft)?)
+            };
+            post = with_timeout(call)
+                .await
+                .map_err(|e| e.context(format!("Plugin {} failed in {HOOK}", plugin.plugin_id)))?;
+        }
+        Ok(post)
+    }
+
+    /// Tell plugins about a completed AI call. Failures are only logged.
+    pub async fn action_ai_token_used(&self, usage: TokenUsage) {
+        const HOOK: &str = "action_ai_token_used";
+        for plugin in self.get_plugins_for_hook(HOOK).await {
+            tracing::debug!("Calling {HOOK} in plugin {}", plugin.plugin_id);
+            let usage = usage.clone();
+            let call = async {
+                let (mut store, instance) = self.instantiate(&plugin, HOOK).await?;
+                let guest = action_ai_token_used::GuestIndices::new(&plugin.component)?
+                    .load(&mut store, &instance)?;
+                let usage = store.data_mut().table.push(usage)?;
+                guest
+                    .call_handle(&mut store, Resource::new_borrow(usage.rep()))
                     .await
             };
-            let result = tokio::time::timeout(CALL_TIMEOUT, call)
-                .await
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("timed out after {CALL_TIMEOUT:?}")));
-            modified_data = match result {
-                Ok(plugin_result) => match plugin_result {
-                    Ok(plugin_result) => plugin_result,
-                    Err(e) => {
-                        tracing::error!(
-                            "Plugin {} returned error for {} filter hook: {}",
-                            plugin.plugin_id,
-                            hook_name,
-                            e
-                        );
-                        // Return a 500 error if a plugin returned an error
-                        return Err(anyhow::anyhow!(
-                            "Plugin {} returned error for {} filter hook: {}",
-                            plugin.plugin_id,
-                            hook_name,
-                            e
-                        ));
-                    }
-                },
-                Err(e) => {
-                    tracing::error!(
-                        "Error calling {} filter hook for plugin {}: {:?}",
-                        hook_name,
-                        plugin.plugin_id,
-                        e
-                    );
-                    // Return a 500 error if a plugin returned an error
-                    return Err(anyhow::anyhow!(
-                        "Plugin {} returned error: {}",
-                        plugin.plugin_id,
-                        e
-                    ));
-                }
+            if let Err(e) = with_timeout(call).await {
+                tracing::error!("Plugin {} failed in {HOOK}: {e:#}", plugin.plugin_id);
             }
         }
-        Ok(modified_data)
     }
+}
 
-    pub async fn call_action_hook(
-        &self,
-        hook_name: &str,
-        data: &PluginActionEvent,
-    ) -> anyhow::Result<()> {
-        let plugins = self.get_plugins_for_hook(hook_name).await;
-        tracing::info!(
-            "Calling action hook {} with data: {:?} and {} plugins",
-            hook_name,
-            data,
-            &plugins.len()
-        );
-
-        for plugin in &plugins {
-            tracing::info!("Plugin: {:?}", plugin.plugin_id);
-        }
-
-        for plugin in plugins {
-            let call = async {
-                let (store, bindings) = self.get_bindings(&plugin, hook_name).await?;
-                bindings
-                    .rustpress_plugin_event_handler()
-                    .call_handle_action(store, data)
-                    .await
-            };
-            let result = tokio::time::timeout(CALL_TIMEOUT, call)
-                .await
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("timed out after {CALL_TIMEOUT:?}")));
-            match result {
-                Ok(_) => {
-                    // Action hooks don't return data, just log success
-                    tracing::debug!(
-                        "Successfully called {} action hook for plugin {}",
-                        hook_name,
-                        plugin.plugin_id
-                    );
-                }
-                Err(e) => {
-                    tracing::error!(
-                        "Error calling {} action hook for plugin {}: {:?}",
-                        hook_name,
-                        plugin.plugin_id,
-                        e
-                    );
-                    // For action hooks, we don't return errors, just log them
-                    // This allows other plugins to still process the hook
-                }
-            }
-        }
-        Ok(())
-    }
+async fn with_timeout<T>(call: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+    tokio::time::timeout(CALL_TIMEOUT, call)
+        .await
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("timed out after {CALL_TIMEOUT:?}")))
 }
 
 #[cfg(test)]
@@ -718,5 +671,126 @@ mod tests {
             resolve_permissions(&declared, &approved),
             HashSet::from(["post:write".to_string(), "ai:chat".to_string()])
         );
+    }
+
+    /// Plugins compiled against past versions of the plugin API. Every one of
+    /// them must keep working: see core/plugin-api-tests/README.md.
+    const FIXTURES: &[(&str, &[u8])] = &[(
+        "1.0",
+        include_bytes!("../../plugin-api-tests/1.0.wasm"),
+    )];
+
+    fn manifest(id: &str, api: &str, hooks: &str) -> crate::dto::plugin::PluginManifest {
+        toml::from_str(&format!(
+            "[package]\nid = {id:?}\nname = \"t\"\nversion = \"1.0.0\"\n\
+             [plugin]\napi = {api:?}\nhooks = [{hooks}]\n"
+        ))
+        .unwrap()
+    }
+
+    const ALL_HOOKS: &str = "\"filter_post_published\", \"action_ai_token_used\"";
+
+    async fn registry_with(id: &str, api: &str, wasm: &[u8]) -> PluginRegistry {
+        let registry = PluginRegistry::new(
+            Arc::new(PluginEngine::new().unwrap()),
+            Arc::new(sea_orm::DatabaseConnection::Disconnected),
+            Arc::new(crate::rpk::RpkProcessor::new("".into(), "".into())),
+            None,
+        );
+        let manifest = manifest(id, api, ALL_HOOKS);
+        let component = registry.engine.compile(&manifest, wasm).unwrap();
+        registry
+            .register_plugin(&LoadedPlugin {
+                plugin_id: id.to_string(),
+                version: "1.0.0".to_string(),
+                registered_hooks: manifest.plugin.hooks,
+                component,
+                granted_permissions: ["post:write", "ai:usage", "ai:chat"]
+                    .map(String::from)
+                    .into(),
+            })
+            .await
+            .unwrap();
+        registry
+    }
+
+    fn post(title: &str) -> CreatePostRequest {
+        CreatePostRequest {
+            title: title.to_string(),
+            content: "body".to_string(),
+            category: None,
+            author_id: 7,
+            description: Some("about".to_string()),
+        }
+    }
+
+    #[tokio::test]
+    async fn past_plugins_can_still_filter_posts() {
+        for (api, wasm) in FIXTURES {
+            let registry = registry_with("fixture.filter", api, wasm).await;
+            let result = registry.filter_post_published(post("Hi")).await.unwrap();
+            assert_eq!(result.title, "Hi!", "API {api}");
+            assert_eq!(result.category.as_deref(), Some("none"));
+            assert_eq!(result.description.as_deref(), Some("ABOUT"));
+            assert_eq!(result.author_id, 7);
+            assert_eq!(
+                result.content,
+                "body\nauthor=7 write=true chat=true categories=permission-denied \
+                 models=permission-denied send=unavailable"
+            );
+
+            let error = registry.filter_post_published(post("reject")).await;
+            assert!(format!("{:#}", error.unwrap_err()).contains("rejected by fixture"));
+        }
+    }
+
+    #[tokio::test]
+    async fn past_plugins_still_receive_token_usage() {
+        for (api, wasm) in FIXTURES {
+            let id = format!("fixture.usage{}", api.replace('.', "_"));
+            let registry = registry_with(&id, api, wasm).await;
+            for _ in 0..2 {
+                registry
+                    .action_ai_token_used(TokenUsage {
+                        plugin_id: "p".into(),
+                        model: "m".into(),
+                        operation: "o".into(),
+                        prompt_tokens: 3,
+                        completion_tokens: 4,
+                        total_tokens: 7,
+                    })
+                    .await;
+            }
+            let name = format!("plugin_{}_tokens_total", id.replace('.', "_"));
+            let families = prometheus::gather();
+            let family = families.iter().find(|f| f.get_name() == name);
+            let value = family.unwrap().get_metric()[0].get_counter().get_value();
+            assert_eq!(value, 14.0, "API {api}");
+        }
+    }
+
+    #[test]
+    fn hooks_are_optional_unless_declared() {
+        let engine = PluginEngine::new().unwrap();
+        // Header of a component without imports or exports
+        let empty = b"\0asm\x0d\0\x01\0";
+        assert!(engine.compile(&manifest("a", "1.0", ""), empty).is_ok());
+        let error = engine
+            .compile(&manifest("a", "1.0", "\"filter_post_published\""), empty)
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("does not export"), "{error}");
+    }
+
+    #[test]
+    fn every_past_api_version_has_a_fixture() {
+        let (major, minor) = crate::plugin::API_VERSION;
+        for n in 0..=minor {
+            let version = format!("{major}.{n}");
+            assert!(
+                FIXTURES.iter().any(|(api, _)| *api == version),
+                "add a fixture for plugin API {version}"
+            );
+        }
     }
 }

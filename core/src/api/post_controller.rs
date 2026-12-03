@@ -1,11 +1,7 @@
-use crate::dto::plugin::PluginHook;
 use crate::dto::{
     self, CreatePostRequest, CreateUserRequest, LoginRequest, LoginResponse, Post,
     PostDraftResponse, PostResponse, PostVersionResponse, RefreshTokenRequest,
     RefreshTokenResponse, SaveDraftRequest, UpdatePostRequest, UserResponse, UserRole,
-};
-use crate::plugin::exports::rustpress::plugin::event_handler::{
-    OnPostPublishedData, PluginFilterEvent,
 };
 use crate::repository::{PostRepository, UserRepository};
 use axum::{
@@ -150,40 +146,22 @@ pub async fn create_post<
 ) -> Result<(axum::http::StatusCode, Json<PostResponse>), StatusCode> {
     // User must be authenticated (already checked by middleware)
 
-    // Parse JSON payload into initial_post_data (dto::post::Post)
-    let mut initial_post_data: CreatePostRequest = payload.into();
-    initial_post_data.author_id = current_user.id;
+    let mut post = payload;
+    post.author_id = current_user.id;
 
-    let filtered_post_data = state
+    let post = state
         .plugin_registry
-        .call_filter_hook(
-            "filter_post_published",
-            &PluginFilterEvent::OnPostPublishedFilter(OnPostPublishedData::from(initial_post_data)),
-        )
-        .await;
-
-    let filtered_post_data = match filtered_post_data {
-        Ok(plugin_event) => match plugin_event {
-            PluginFilterEvent::OnPostPublishedFilter(on_post_published_data) => {
-                on_post_published_data
-            }
-            PluginFilterEvent::Unknown => {
-                tracing::error!("Plugin returned unknown filter event");
-                return Err(StatusCode::INTERNAL_SERVER_ERROR);
-            }
-        },
-        Err(e) => {
-            tracing::error!("Error calling filter_post_published: {:?}", e);
-            return Err(StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    };
-
-    tracing::info!("Filtered post data: {:?}", filtered_post_data);
+        .filter_post_published(post)
+        .await
+        .map_err(|e| {
+            tracing::error!("Post was not published: {e:#}");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
 
     let post = state
         .app_state
         .post_repository
-        .create(filtered_post_data.into())
+        .create(post)
         .await
         .map_err(|e| {
             tracing::error!("Error creating post: {:?}", e);

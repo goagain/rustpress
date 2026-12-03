@@ -9,43 +9,27 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-anyhow = "1.0"
 log = "0.4"
 wit-bindgen = "0.50.0"
-rand = "0.9.2"
 
-# 🔥 Rustpress Plugin Configuration
-# Uncomment and modify the following sections to configure your plugin
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
 
 [package.metadata.rustpress]
-# Display name for the plugin
 title = "{{plugin_name}}"
-# Icon path (relative to plugin root)
-icon = "assets/icon.png"
-# Unique package identifier
+# Unique ID: letters, digits, ".", "-" and "_"
 package-id = "com.example.{{plugin_name}}"
 
-# Hooks this plugin implements (functions exported from WIT)
-hooks = [
-    "filter_post_published",
-    # "on_page_view",
-    # "on_user_login"
-]
+# Hooks this plugin handles. Each must also be exported from the world in src/lib.rs.
+#   filter_post_published   needs "post:write"
+#   action_ai_token_used    needs "ai:usage"
+hooks = ["filter_post_published"]
 
-# Plugin permissions
 [package.metadata.rustpress.permissions]
-# Required permissions - plugin cannot function without these
-required = [
-    "post:write",         # Receive and modify posts (filter_post_published)
-    # "db:read",          # Database read access
-    # "db:write",         # Database write access
-]
-
-# Optional permissions - enhance functionality but not required
-optional = [
-    # "fs:read",          # File system read access
-    # "fs:write",         # File system write access
-    # "network:http",     # HTTP network access
-    # "notify:email",     # Email notification
-    # "cache:redis",      # Redis cache access
-]
+# Available: post:write, post:list_category, ai:chat, ai:list_models, ai:usage
+# Granted when the plugin is enabled
+required = ["post:write"]
+# Granted only if the administrator approves. Check with permissions::granted.
+optional = []

@@ -1,6 +1,10 @@
 use std::time::Duration;
 
-use wasmtime::component::Linker;
+use super::PluginHostState;
+use super::exports::rustpress::plugin::{action_ai_token_used, filter_post_published};
+use crate::dto::plugin::PluginManifest;
+use anyhow::Context;
+use wasmtime::component::{Component, InstancePre, Linker};
 use wasmtime::{Config, Engine, Store};
 
 /// CPU budget for one hook call, in wasm instructions (roughly seconds).
@@ -11,6 +15,15 @@ const FUEL_YIELD_INTERVAL: u64 = 10_000_000;
 
 /// Wall-clock limit for one hook call, including AI requests.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// A plugin that is linked to the host functions and ready to instantiate
+pub type CompiledPlugin = InstancePre<PluginHostState>;
+
+/// Interface that implements a hook, without its version:
+/// `filter_post_published` is `rustpress:plugin/filter-post-published`
+fn hook_interface(hook: &str) -> String {
+    format!("rustpress:plugin/{}", hook.replace('_', "-"))
+}
 
 pub struct PluginEngine {
     engine: Engine,
@@ -33,7 +46,7 @@ impl PluginEngine {
         // 🔥 critical: add your own Host interface (logger, db, etc.)
         // so that WASM can import them
         wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
-        super::PluginWorld::add_to_linker::<_, wasmtime::component::HasSelf<_>>(
+        super::PluginHost::add_to_linker::<_, wasmtime::component::HasSelf<_>>(
             &mut linker,
             |state: &mut super::PluginHostState| state,
         )?;
@@ -51,12 +64,42 @@ impl PluginEngine {
         Ok(store)
     }
 
-    pub fn get_engine(&self) -> &Engine {
-        &self.engine
-    }
+    /// Compile a plugin and check it against the plugin API: everything it
+    /// imports must exist, and it must implement the hooks it declares. Hooks
+    /// it does not declare are optional. This is CPU-heavy.
+    pub fn compile(&self, manifest: &PluginManifest, wasm: &[u8]) -> anyhow::Result<CompiledPlugin> {
+        super::check_api_version(manifest).map_err(anyhow::Error::msg)?;
+        let component = Component::from_binary(&self.engine, wasm)
+            .context("plugin.wasm is not a valid WebAssembly component")?;
 
-    pub fn get_linker(&self) -> Linker<super::PluginHostState> {
-        self.linker.clone()
+        let component_type = component.component_type();
+        for hook in &manifest.plugin.hooks {
+            let interface = hook_interface(hook);
+            anyhow::ensure!(
+                component_type
+                    .exports(&self.engine)
+                    .any(|(name, _)| name.split('@').next() == Some(&interface)),
+                "The manifest declares the hook '{hook}', but the plugin does not export {interface}"
+            );
+        }
+
+        let plugin = self
+            .linker
+            .instantiate_pre(&component)
+            .context("The plugin does not match the plugin API of this server")?;
+        for hook in &manifest.plugin.hooks {
+            match hook.as_str() {
+                "filter_post_published" => {
+                    filter_post_published::GuestIndices::new(&plugin).map(drop)
+                }
+                "action_ai_token_used" => {
+                    action_ai_token_used::GuestIndices::new(&plugin).map(drop)
+                }
+                other => anyhow::bail!("Unknown hook: {other}"),
+            }
+            .with_context(|| format!("The plugin implements the hook '{hook}' incorrectly"))?;
+        }
+        Ok(plugin)
     }
 }
 
@@ -72,7 +115,7 @@ mod tests {
 
     async fn call(wat: &str, fuel: u64) -> anyhow::Result<i32> {
         let plugin_engine = PluginEngine::new()?;
-        let engine = plugin_engine.get_engine();
+        let engine = &plugin_engine.engine;
         let mut store = Store::new(engine, super::super::plugin_limits());
         store.limiter(|limits| limits);
         limit_cpu(&mut store, fuel)?;

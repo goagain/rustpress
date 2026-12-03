@@ -12,14 +12,6 @@ pub fn encode_setting(value: &serde_json::Value) -> String {
     }
 }
 
-/// Undo the JSON quoting that older versions added to strings on every save
-pub fn decode_setting(mut value: String) -> String {
-    while let Ok(inner) = serde_json::from_str::<String>(&value) {
-        value = inner;
-    }
-    value
-}
-
 /// Get a setting value by key
 pub async fn get_setting(
     db: &Arc<sea_orm::DatabaseConnection>,
@@ -76,7 +68,7 @@ pub async fn get_all_settings(
     let settings_models = settings::Entity::find().all(db.as_ref()).await?;
     let mut settings_map = std::collections::HashMap::new();
     for setting in settings_models {
-        settings_map.insert(setting.key, decode_setting(setting.value));
+        settings_map.insert(setting.key, setting.value);
     }
     Ok(settings_map)
 }
@@ -86,10 +78,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn settings_survive_repeated_saves() {
-        let value = serde_json::json!("My \"site\"");
-        assert_eq!(decode_setting(encode_setting(&value)), "My \"site\"");
-        assert_eq!(decode_setting(r#""\"RustPress\"""#.to_string()), "RustPress");
+    fn strings_are_stored_without_json_quotes() {
+        assert_eq!(encode_setting(&serde_json::json!("My \"site\"")), "My \"site\"");
         assert_eq!(encode_setting(&serde_json::json!(true)), "true");
     }
 }

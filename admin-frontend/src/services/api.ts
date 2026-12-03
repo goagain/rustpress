@@ -257,7 +257,7 @@ export const api = {
       }
     );
     if (!response.ok) {
-      throw new Error('Failed to update plugin');
+      throw new Error((await response.text()) || 'Failed to update plugin');
     }
     return response.json();
   },
@@ -327,7 +327,7 @@ export const api = {
     });
 
     if (!response.ok) {
-      throw new Error('Failed to upload plugin');
+      throw new Error((await response.text()) || 'Failed to upload plugin');
     }
   },
 

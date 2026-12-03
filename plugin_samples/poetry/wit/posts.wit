@@ -1,5 +1,20 @@
-package rustpress:plugin;
-
 interface posts {
-    list-categories: func() -> list<string>;
+    use types.{error};
+
+    /// A post that is about to be published
+    resource post-draft {
+        title: func() -> string;
+        set-title: func(value: string);
+        /// Markdown source
+        content: func() -> string;
+        set-content: func(value: string);
+        category: func() -> option<string>;
+        set-category: func(value: option<string>);
+        description: func() -> option<string>;
+        set-description: func(value: option<string>);
+        author-id: func() -> s64;
+    }
+
+    /// Category names, most used first. Requires "post:list_category".
+    list-categories: func() -> result<list<string>, error>;
 }

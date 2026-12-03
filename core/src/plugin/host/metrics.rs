@@ -1,156 +1,203 @@
-//! Host-side implementation for the plugin metrics interface
+//! Prometheus metrics for plugins
 
+use super::error;
+use crate::plugin::PluginHostState;
 use crate::plugin::rustpress::plugin::metrics::*;
+use crate::plugin::rustpress::plugin::types::Error;
+use prometheus::{CounterVec, GaugeVec, HistogramOpts, HistogramVec, Opts};
+use std::collections::{HashMap, HashSet};
+use std::sync::{LazyLock, Mutex};
 
-const MAX_HISTOGRAM_SAMPLES: u64 = 10_000;
+const MAX_METRICS_PER_PLUGIN: usize = 50;
+const MAX_SERIES_PER_METRIC: usize = 1000;
+const MAX_LABELS: usize = 16;
+const MAX_TEXT_BYTES: usize = 128;
 
-impl Host for super::super::PluginHostState {
-    /// Emit a metric with the plugin ID as prefix
-    /// The full metric name will be: "plugin_{plugin_id}_{name}"
-    async fn emit(
+type Labels = Vec<(String, String)>;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Operation {
+    CounterAdd,
+    GaugeSet,
+    HistogramObserve,
+}
+
+enum Metric {
+    Counter(CounterVec),
+    Gauge(GaugeVec),
+    Histogram(HistogramVec),
+}
+
+struct Entry {
+    plugin_id: String,
+    operation: Operation,
+    labels: Vec<String>,
+    metric: Metric,
+    /// Label values seen so far. Each combination uses memory until restart.
+    series: HashSet<Vec<String>>,
+}
+
+/// Metrics outlive the plugin instance that created them
+static METRICS: LazyLock<Mutex<HashMap<String, Entry>>> = LazyLock::new(Mutex::default);
+
+impl Host for PluginHostState {
+    async fn counter_add(
         &mut self,
         name: String,
-        metric_type: MetricType,
-        value: MetricValue,
-        labels: Vec<(String, String)>,
-    ) -> Result<(), wasmtime::Error> {
-        // Create the full metric name with plugin ID prefix
-        // Clean the plugin ID to be valid for Prometheus metric names
-        let clean_plugin_id = self.plugin_id.replace(".", "_").replace("-", "_");
-        let full_name = format!("plugin_{}_{}", clean_plugin_id, name);
+        value: f64,
+        labels: Labels,
+    ) -> wasmtime::Result<Result<(), Error>> {
+        Ok(record(&self.plugin_id, Operation::CounterAdd, &name, value, labels))
+    }
 
-        // Host code is not covered by the plugin's CPU limit, so check inputs here
-        let valid_name = |s: &str| {
-            !s.is_empty()
-                && s.len() <= 128
-                && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                && !s.starts_with(|c: char| c.is_ascii_digit())
-        };
-        let mut seen = std::collections::HashSet::new();
-        let valid_labels =
-            labels.len() <= 16 && labels.iter().all(|(k, _)| valid_name(k) && seen.insert(k));
-        let valid_value = match &value {
-            MetricValue::Histogram(h) => {
-                h.sample_count <= MAX_HISTOGRAM_SAMPLES
-                    && h.buckets.len() <= 100
-                    && h.buckets.windows(2).all(|w| w[0].le < w[1].le)
-            }
-            _ => true,
-        };
-        if !valid_name(&full_name) || !valid_labels || !valid_value {
-            tracing::warn!(
-                "Plugin {} emitted an invalid metric {:?}",
-                self.plugin_id,
-                name
-            );
-            return Ok(());
+    async fn gauge_set(
+        &mut self,
+        name: String,
+        value: f64,
+        labels: Labels,
+    ) -> wasmtime::Result<Result<(), Error>> {
+        Ok(record(&self.plugin_id, Operation::GaugeSet, &name, value, labels))
+    }
+
+    async fn histogram_observe(
+        &mut self,
+        name: String,
+        value: f64,
+        labels: Labels,
+    ) -> wasmtime::Result<Result<(), Error>> {
+        Ok(record(&self.plugin_id, Operation::HistogramObserve, &name, value, labels))
+    }
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_TEXT_BYTES
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn record(
+    plugin_id: &str,
+    operation: Operation,
+    name: &str,
+    value: f64,
+    mut labels: Labels,
+) -> Result<(), Error> {
+    let invalid = |message: &str| error("invalid-argument", format!("Metric {name:?}: {message}"));
+
+    if !valid_name(name) {
+        return Err(invalid("names may contain only letters, digits and _"));
+    }
+    if !value.is_finite() || (operation == Operation::CounterAdd && value < 0.0) {
+        return Err(invalid("invalid value"));
+    }
+    labels.sort();
+    if labels.len() > MAX_LABELS
+        || labels.windows(2).any(|pair| pair[0].0 == pair[1].0)
+        || labels.iter().any(|(k, v)| {
+            !valid_name(k) || k.starts_with("__") || k == "le" || v.len() > MAX_TEXT_BYTES
+        })
+    {
+        return Err(invalid("invalid labels"));
+    }
+
+    let prefix = plugin_id.replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+    let full_name = format!("plugin_{prefix}_{name}");
+    let (names, values): (Vec<String>, Vec<String>) = labels.into_iter().unzip();
+
+    let mut metrics = METRICS.lock().unwrap_or_else(|e| e.into_inner());
+    if !metrics.contains_key(&full_name) {
+        let used = metrics.values().filter(|m| m.plugin_id == plugin_id).count();
+        if used >= MAX_METRICS_PER_PLUGIN {
+            return Err(invalid("this plugin has too many metrics"));
         }
+        let metric = register(operation, &full_name, &names)
+            .map_err(|e| error("failed", format!("Metric {name:?}: {e}")))?;
+        metrics.insert(
+            full_name.clone(),
+            Entry {
+                plugin_id: plugin_id.to_string(),
+                operation,
+                labels: names.clone(),
+                metric,
+                series: HashSet::new(),
+            },
+        );
+    }
 
-        // Convert labels to a more usable format
-        // Clean label values to be valid for Prometheus
-        let label_pairs: Vec<(&str, String)> = labels
+    let entry = metrics.get_mut(&full_name).expect("inserted above");
+    if entry.plugin_id != plugin_id || entry.operation != operation || entry.labels != names {
+        return Err(invalid("already used with a different type or labels"));
+    }
+    if !entry.series.contains(&values) {
+        if entry.series.len() >= MAX_SERIES_PER_METRIC {
+            return Err(invalid("too many different label values"));
+        }
+        entry.series.insert(values.clone());
+    }
+    let values: Vec<&str> = values.iter().map(String::as_str).collect();
+    match &entry.metric {
+        Metric::Counter(m) => m.with_label_values(&values).inc_by(value),
+        Metric::Gauge(m) => m.with_label_values(&values).set(value),
+        Metric::Histogram(m) => m.with_label_values(&values).observe(value),
+    }
+    Ok(())
+}
+
+fn register(operation: Operation, name: &str, labels: &[String]) -> prometheus::Result<Metric> {
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let help = "Plugin metric";
+    Ok(match operation {
+        Operation::CounterAdd => {
+            let metric = CounterVec::new(Opts::new(name, help), &labels)?;
+            prometheus::register(Box::new(metric.clone()))?;
+            Metric::Counter(metric)
+        }
+        Operation::GaugeSet => {
+            let metric = GaugeVec::new(Opts::new(name, help), &labels)?;
+            prometheus::register(Box::new(metric.clone()))?;
+            Metric::Gauge(metric)
+        }
+        Operation::HistogramObserve => {
+            let metric = HistogramVec::new(HistogramOpts::new(name, help), &labels)?;
+            prometheus::register(Box::new(metric.clone()))?;
+            Metric::Histogram(metric)
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn add(name: &str, value: f64, label: &str) -> Result<(), Error> {
+        let labels = vec![("model".to_string(), label.to_string())];
+        record("test.metrics", Operation::CounterAdd, name, value, labels)
+    }
+
+    #[test]
+    fn counters_accumulate_across_calls() {
+        add("total", 2.0, "a").unwrap();
+        add("total", 3.0, "a").unwrap();
+        let families = prometheus::gather();
+        let family = families
             .iter()
-            .map(|(k, v)| (k.as_str(), v.replace(".", "_").replace("-", "_")))
-            .collect();
+            .find(|f| f.get_name() == "plugin_test_metrics_total")
+            .unwrap();
+        assert_eq!(family.get_metric()[0].get_counter().get_value(), 5.0);
+    }
 
-        // Emit the metric based on its type
-        match (metric_type, value) {
-            (MetricType::Counter, MetricValue::Counter(count)) => {
-                let label_names: Vec<&str> = label_pairs.iter().map(|(k, _)| *k).collect();
-                let counter = prometheus::register_counter_vec!(
-                    &full_name,
-                    "Plugin counter metric",
-                    &label_names
-                )
-                .unwrap_or_else(|_| {
-                    // If registration fails, try to get existing metric
-                    prometheus::CounterVec::new(
-                        prometheus::Opts::new(&full_name, "Plugin counter metric"),
-                        &label_names,
-                    )
-                    .unwrap()
-                });
-
-                // Set the counter value
-                let label_values: Vec<&str> = label_pairs.iter().map(|(_, v)| v.as_str()).collect();
-                if let Ok(counter) = counter.get_metric_with_label_values(&label_values) {
-                    counter.reset(); // Reset to 0 first
-                    counter.inc_by(count as f64); // Then increment by the desired value
-                }
-            }
-
-            (MetricType::Gauge, MetricValue::Gauge(gauge_value)) => {
-                let label_names: Vec<&str> = label_pairs.iter().map(|(k, _)| *k).collect();
-                let gauge = prometheus::register_gauge_vec!(
-                    &full_name,
-                    "Plugin gauge metric",
-                    &label_names
-                )
-                .unwrap_or_else(|_| {
-                    prometheus::GaugeVec::new(
-                        prometheus::Opts::new(&full_name, "Plugin gauge metric"),
-                        &label_names,
-                    )
-                    .unwrap()
-                });
-
-                let label_values: Vec<&str> = label_pairs.iter().map(|(_, v)| v.as_str()).collect();
-                if let Ok(gauge) = gauge.get_metric_with_label_values(&label_values) {
-                    gauge.set(gauge_value);
-                }
-            }
-
-            (MetricType::Histogram, MetricValue::Histogram(histogram_metric)) => {
-                // For histogram, we need to create a custom histogram with the provided buckets
-                let label_names: Vec<&str> = label_pairs.iter().map(|(k, _)| *k).collect();
-                let histogram = prometheus::register_histogram_vec!(
-                    &full_name,
-                    "Plugin histogram metric",
-                    &label_names
-                )
-                .unwrap_or_else(|_| {
-                    // Create histogram with custom buckets
-                    let buckets: Vec<f64> = histogram_metric.buckets.iter().map(|b| b.le).collect();
-
-                    prometheus::HistogramVec::new(
-                        prometheus::HistogramOpts {
-                            common_opts: prometheus::Opts::new(
-                                &full_name,
-                                "Plugin histogram metric",
-                            ),
-                            buckets,
-                        },
-                        &label_names,
-                    )
-                    .unwrap()
-                });
-
-                let label_values: Vec<&str> = label_pairs.iter().map(|(_, v)| v.as_str()).collect();
-                if let Ok(histogram) = histogram.get_metric_with_label_values(&label_values) {
-                    // For histogram, we need to simulate observations
-                    // Since Prometheus histograms don't allow direct setting of values,
-                    // we'll observe the sample_sum divided by sample_count as an approximation
-                    if histogram_metric.sample_count > 0 {
-                        let average =
-                            histogram_metric.sample_sum / histogram_metric.sample_count as f64;
-                        for _ in 0..histogram_metric.sample_count {
-                            histogram.observe(average);
-                        }
-                    }
-                }
-            }
-
-            // Mismatched metric type and value
-            _ => {
-                tracing::warn!(
-                    "Plugin {} emitted metric {} with mismatched type {:?} and value type",
-                    self.plugin_id,
-                    full_name,
-                    metric_type
-                );
-            }
+    #[test]
+    fn invalid_metrics_are_rejected() {
+        assert!(add("bad name", 1.0, "a").is_err());
+        assert!(add("negative", -1.0, "a").is_err());
+        assert!(add("nan", f64::NAN, "a").is_err());
+        add("typed", 1.0, "a").unwrap();
+        assert!(record("test.metrics", Operation::GaugeSet, "typed", 1.0, vec![]).is_err());
+        for i in 0..MAX_SERIES_PER_METRIC {
+            add("series", 1.0, &i.to_string()).unwrap();
         }
-
-        Ok(())
+        assert!(add("series", 1.0, "one more").is_err());
+        assert!(add("series", 1.0, "0").is_ok());
     }
 }

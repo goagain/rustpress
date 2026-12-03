@@ -1,38 +1,16 @@
-package rustpress:plugin;
+/// Called before a new post is saved. Changes made to the post are kept, unless
+/// an error is returned, which stops the post from being published.
+/// Requires "post:write".
+interface filter-post-published {
+    use posts.{post-draft};
 
-interface event-handler {
-    handle-filter: func(event: plugin-filter-event) -> result<plugin-filter-event, string>;
-    handle-action: func(event: plugin-action-event);
-    variant plugin-filter-event {
-        on-post-published-filter(on-post-published-data),
-        unknown
-    }
-
-    variant plugin-action-event {
-        on-ai-token-used(on-ai-token-used-data),
-        unknown
-    }
-
-    record on-post-published-data {
-        title: string,
-        content: string,
-        category: option<string>,
-        author-id: s64,
-        description: option<string>,
-    }
-
-    record on-ai-token-used-data {
-        plugin-id: string,
-        model: string,
-        prompt-tokens: s64,
-        completion-tokens: s64,
-        total-tokens: s64,
-        operation: string,
-        user-id: option<s64>,
-    }
-
-    record unknown {
-        unknown: string,
-    }
+    handle: func(post: borrow<post-draft>) -> result<_, string>;
 }
 
+/// Called after any plugin uses AI. AI is not available inside this hook.
+/// Requires "ai:usage".
+interface action-ai-token-used {
+    use ai.{token-usage};
+
+    handle: func(usage: borrow<token-usage>);
+}

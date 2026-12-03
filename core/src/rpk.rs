@@ -49,6 +49,7 @@ pub fn parse_rpk(data: &[u8]) -> Result<RpkPackage, BoxError> {
     // Both values become part of a file name in the install directory.
     validate_name("plugin id", &manifest.package.id)?;
     validate_name("plugin version", &manifest.package.version)?;
+    crate::plugin::check_api_version(&manifest)?;
     crate::plugin::validate_plugin_hooks(&manifest)?;
 
     let wasm = read_entry(&mut archive, "plugin.wasm", MAX_WASM_BYTES)?;
@@ -161,7 +162,7 @@ mod tests {
         format!(
             "[package]\nid = {id:?}\nname = \"t\"\nversion = \"1.0.0\"\n\
              [permissions]\nrequired = [{permission:?}]\n\
-             [plugin]\nhooks = [{hook:?}]\n"
+             [plugin]\napi = \"1.0\"\nhooks = [{hook:?}]\n"
         )
     }
 

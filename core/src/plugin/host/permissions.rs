@@ -1,14 +1,10 @@
-// This module provides the runtime implementation for the plugin permissions WIT interface.
-// All code, comments, and documentation are in English as per project rules.
+//! Permission checks for plugins
 
-use crate::plugin::rustpress::plugin::permissions::*;
+use crate::plugin::PluginHostState;
+use crate::plugin::rustpress::plugin::permissions::Host;
 
-impl Host for super::super::PluginHostState {
-    async fn list_permissions(&mut self) -> anyhow::Result<Vec<String>> {
-        Ok(self.granted_permissions.iter().cloned().collect())
-    }
-
-    async fn permission_granted(&mut self, permission: String) -> Result<bool, wasmtime::Error> {
+impl Host for PluginHostState {
+    async fn granted(&mut self, permission: String) -> wasmtime::Result<bool> {
         Ok(self.granted_permissions.contains(&permission))
     }
 }

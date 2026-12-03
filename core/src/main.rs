@@ -208,13 +208,6 @@ async fn init_root_user<UR: UserRepository>(user_repository: &UR) -> Option<i64>
 
     if let Some(existing_user) = root_user {
         tracing::info!("✅ Root user already exists (ID: {})", existing_user.id);
-        if crate::repository::verify_password("changeme", &existing_user.password_hash)
-            .unwrap_or(false)
-        {
-            tracing::warn!(
-                "⚠️  The root user still has the old default password. Change it immediately!"
-            );
-        }
         return Some(existing_user.id);
     }
 

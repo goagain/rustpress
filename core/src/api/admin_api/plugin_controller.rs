@@ -14,6 +14,26 @@ use std::sync::Arc;
 // Plugin management
 use crate::entity::plugins;
 
+/// An error with a message that the admin panel can show
+pub struct ApiError(StatusCode, String);
+
+impl From<StatusCode> for ApiError {
+    fn from(status: StatusCode) -> Self {
+        Self(status, String::new())
+    }
+}
+
+impl axum::response::IntoResponse for ApiError {
+    fn into_response(self) -> axum::response::Response {
+        (self.0, self.1).into_response()
+    }
+}
+
+fn incompatible(e: anyhow::Error) -> ApiError {
+    tracing::warn!("Plugin refused: {e:#}");
+    ApiError(StatusCode::BAD_REQUEST, format!("{e:#}"))
+}
+
 /// Get all plugins
 #[utoipa::path(
     get,
@@ -86,7 +106,7 @@ pub async fn update_plugin<
     Extension(_current_user): Extension<Arc<crate::auth::middleware::CurrentUser>>,
     Path(id): Path<i64>,
     axum::Json(payload): axum::Json<AdminPluginUpdateRequest>,
-) -> Result<Json<AdminPluginEnableResponse>, StatusCode> {
+) -> Result<Json<AdminPluginEnableResponse>, ApiError> {
     // Get database connection from state
     let db = state.db.clone();
 
@@ -95,6 +115,15 @@ pub async fn update_plugin<
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::NOT_FOUND)?;
+
+    // Find out now whether it can run, before it is marked as enabled
+    if payload.enabled == Some(true) && !plugin_model.enabled {
+        state
+            .plugin_registry
+            .check_installed(&plugin_model.plugin_id, &plugin_model.version)
+            .await
+            .map_err(incompatible)?;
+    }
 
     // Check if we're enabling the plugin and analyze new permissions
     let new_permissions = if payload.enabled == Some(true) && !plugin_model.enabled {
@@ -111,7 +140,7 @@ pub async fn update_plugin<
                     plugin_model.name,
                     e
                 );
-                return Err(StatusCode::INTERNAL_SERVER_ERROR);
+                return Err(StatusCode::INTERNAL_SERVER_ERROR.into());
             }
         }
     } else {
@@ -165,7 +194,7 @@ pub async fn update_plugin<
             .await
         {
             tracing::error!("Failed to load enabled plugin {}: {}", updated.plugin_id, e);
-            return Err(StatusCode::INTERNAL_SERVER_ERROR);
+            return Err(StatusCode::INTERNAL_SERVER_ERROR.into());
         }
         tracing::info!("Plugin {} loaded into registry", updated.plugin_id);
     } else if was_enabled && !updated.enabled {
@@ -176,7 +205,7 @@ pub async fn update_plugin<
             .await
         {
             tracing::error!("Failed to unload disabled plugin {}: {}", updated.name, e);
-            return Err(StatusCode::INTERNAL_SERVER_ERROR);
+            return Err(StatusCode::INTERNAL_SERVER_ERROR.into());
         }
         tracing::info!("Plugin {} unloaded from registry", updated.name);
     }
@@ -269,7 +298,7 @@ pub async fn install_plugin<
     State(state): State<Arc<crate::api::post_controller::ExtendedAppState<PR, UR, SB>>>,
     Extension(_current_user): Extension<Arc<crate::auth::middleware::CurrentUser>>,
     mut multipart: Multipart,
-) -> Result<StatusCode, StatusCode> {
+) -> Result<StatusCode, ApiError> {
     // Read RPK file from multipart form
     let field = multipart
         .next_field()
@@ -289,11 +318,12 @@ pub async fn install_plugin<
         StatusCode::BAD_REQUEST
     })?;
 
-    // Reject malformed or unsafe packages as a client error
-    crate::rpk::parse_rpk(&rpk_data).map_err(|e| {
-        tracing::warn!("Rejected plugin package: {}", e);
-        StatusCode::BAD_REQUEST
-    })?;
+    // Reject packages that are malformed, unsafe or made for another API version
+    state
+        .plugin_registry
+        .check_package(&rpk_data)
+        .await
+        .map_err(incompatible)?;
 
     // Install plugin using plugin registry
     let (_manifest, _update_analysis) = state

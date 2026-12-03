@@ -1,121 +1,188 @@
-//! AI Host Interface for Plugin System
-//!
-//! This module provides the host-side interface for AI capabilities to plugins.
-//! It acts as a bridge between the plugin system and the core AI service,
-//! handling permission checks and data conversion.
+//! AI functions for plugins
 
-use crate::ai::AiService;
-use crate::dto::openai::ChatCompletionRequest;
+use super::error;
+use crate::dto::{ChatCompletionRequest, ChatCompletionResponse, ChatMessage};
 use crate::plugin::rustpress::plugin::ai::*;
-use std::sync::Arc;
+use crate::plugin::rustpress::plugin::types::Error;
+use crate::plugin::{PluginHostState, TokenUsage};
+use wasmtime::Result;
+use wasmtime::component::Resource;
 
-impl Host for super::super::PluginHostState {
-    async fn chat_completion(
-        &mut self,
-        request: crate::plugin::rustpress::plugin::ai::ChatCompletionRequest,
-    ) -> Result<
-        Result<crate::plugin::rustpress::plugin::ai::ChatCompletionResponse, String>,
-        wasmtime::Error,
-    > {
-        let Some(ai_service) = self.ai_service.as_ref() else {
-            return Ok(Err("AI service is not available".to_string()));
+/// Requests are held by the server, outside the plugin's memory limit
+const MAX_REQUEST_BYTES: usize = 1024 * 1024;
+
+impl Host for PluginHostState {
+    async fn list_models(&mut self) -> Result<Result<Vec<String>, Error>> {
+        if let Err(e) = self.require("ai:list_models") {
+            return Ok(Err(e));
+        }
+        let Some(ai_service) = self.ai_service.clone() else {
+            return Ok(Err(error("unavailable", "AI is not available")));
         };
+        Ok(ai_service
+            .list_models(&self.plugin_id)
+            .await
+            .map(|response| response.models.into_iter().map(|m| m.id).collect())
+            .map_err(|e| error("failed", e)))
+    }
+}
+
+impl HostChatRequest for PluginHostState {
+    async fn new(&mut self) -> Result<Resource<ChatCompletionRequest>> {
+        Ok(self.table.push(ChatCompletionRequest {
+            model: None,
+            messages: Vec::new(),
+            max_tokens: None,
+        })?)
+    }
+
+    async fn add_message(
+        &mut self,
+        this: Resource<ChatCompletionRequest>,
+        role: String,
+        content: String,
+    ) -> Result<()> {
+        let request = self.table.get_mut(&this)?;
+        // Count each message too, so that many empty ones are also limited
+        let size: usize = request
+            .messages
+            .iter()
+            .map(|m| m.role.len() + m.content.len() + 64)
+            .sum();
+        anyhow::ensure!(
+            size + role.len() + content.len() <= MAX_REQUEST_BYTES,
+            "AI request exceeds {MAX_REQUEST_BYTES} bytes"
+        );
+        request.messages.push(ChatMessage { role, content });
+        Ok(())
+    }
+
+    async fn set_model(
+        &mut self,
+        this: Resource<ChatCompletionRequest>,
+        model: String,
+    ) -> Result<()> {
+        anyhow::ensure!(model.len() <= 256, "model name is too long");
+        self.table.get_mut(&this)?.model = Some(model);
+        Ok(())
+    }
+
+    async fn set_max_tokens(
+        &mut self,
+        this: Resource<ChatCompletionRequest>,
+        value: u32,
+    ) -> Result<()> {
+        self.table.get_mut(&this)?.max_tokens = Some(value.into());
+        Ok(())
+    }
+
+    async fn send(
+        &mut self,
+        this: Resource<ChatCompletionRequest>,
+    ) -> Result<Result<Resource<ChatCompletionResponse>, Error>> {
+        if let Err(e) = self.require("ai:chat") {
+            return Ok(Err(e));
+        }
         // Every AI call fires this hook, so allowing one here would recurse forever
         if self.hook == "action_ai_token_used" {
-            return Ok(Err(
-                "AI cannot be used while handling action_ai_token_used".to_string()
-            ));
-        }
-        // Check if plugin has AI chat permission
-        if !self.granted_permissions.contains("ai:chat") {
-            return Ok(Err(format!(
-                "Plugin '{}' does not have 'ai:chat' permission",
-                self.plugin_id
+            return Ok(Err(error(
+                "unavailable",
+                "AI cannot be used while handling action_ai_token_used",
             )));
         }
-
-        // Convert WIT request to internal DTO
-        let internal_request = crate::dto::openai::ChatCompletionRequest {
-            model: request.model.clone(),
-            messages: request
-                .messages
-                .into_iter()
-                .map(|msg| crate::dto::openai::ChatMessage {
-                    role: msg.role,
-                    content: msg.content,
-                })
-                .collect(),
-            max_tokens: request.max_tokens,
+        let Some(ai_service) = self.ai_service.clone() else {
+            return Ok(Err(error("unavailable", "AI is not available")));
         };
 
-        let plugin_id = self.plugin_id.clone();
-        let plugin_registry = self.get_plugin_registry();
-        // Call AI service through helper
+        let request = self.table.get(&this)?.clone();
         match ai_service
-            .chat_completion(&plugin_registry, &plugin_id, internal_request)
+            .chat_completion(&self.plugin_registry, &self.plugin_id, request)
             .await
         {
-            Ok(response) => {
-                // Convert response back to WIT format
-                let wit_response = crate::plugin::rustpress::plugin::ai::ChatCompletionResponse {
-                    id: response.id,
-                    object: response.object,
-                    created: response.created.try_into().unwrap_or(0),
-                    model: response.model,
-                    choices: response
-                        .choices
-                        .into_iter()
-                        .map(
-                            |choice| crate::plugin::rustpress::plugin::ai::ChatCompletionChoice {
-                                message: crate::plugin::rustpress::plugin::ai::ChatMessage {
-                                    role: choice.message.role,
-                                    content: choice.message.content,
-                                },
-                                finish_reason: choice
-                                    .finish_reason
-                                    .unwrap_or_else(|| "unknown".to_string()),
-                            },
-                        )
-                        .collect(),
-                    usage: crate::plugin::rustpress::plugin::ai::ChatCompletionUsage {
-                        prompt_tokens: response.usage.prompt_tokens.try_into().unwrap_or(0),
-                        completion_tokens: response.usage.completion_tokens.try_into().unwrap_or(0),
-                        total_tokens: response.usage.total_tokens.try_into().unwrap_or(0),
-                    },
-                };
-
-                Ok(Ok(wit_response))
-            }
-            Err(e) => Ok(Err(e)),
+            Ok(response) => Ok(Ok(self.table.push(response)?)),
+            Err(e) => Ok(Err(error("failed", e))),
         }
     }
 
-    async fn list_models(&mut self) -> Result<Vec<String>, wasmtime::Error> {
-        // Check if plugin has AI list_models permission
-        if !self.granted_permissions.contains("ai:list_models") {
-            // For non-result functions, we need to return an error in a different way
-            // Since this is a host function, we can panic or return an empty list
-            // For now, return empty list as a way to indicate permission denied
-            return Ok(vec![]);
-        }
+    async fn drop(&mut self, this: Resource<ChatCompletionRequest>) -> Result<()> {
+        self.table.delete(this)?;
+        Ok(())
+    }
+}
 
-        // Check if AI helper is available
-        match &self.ai_service {
-            Some(ai_service) => {
-                // Call AI service through helper
-                match ai_service.list_models(&self.plugin_id).await {
-                    Ok(response) => {
-                        let model_ids = response
-                            .models
-                            .into_iter()
-                            .map(|model| model.id)
-                            .collect::<Vec<String>>();
-                        Ok(model_ids)
-                    }
-                    Err(_) => Ok(vec![]), // Return empty list on error
-                }
-            }
-            None => Ok(vec![]), // Return empty list if AI not available
-        }
+/// Token counts come from the AI provider and should not be negative
+fn count(tokens: i32) -> u64 {
+    tokens.try_into().unwrap_or(0)
+}
+
+impl HostChatResponse for PluginHostState {
+    async fn content(&mut self, this: Resource<ChatCompletionResponse>) -> Result<String> {
+        let response = self.table.get(&this)?;
+        Ok(response
+            .choices
+            .first()
+            .map(|choice| choice.message.content.clone())
+            .unwrap_or_default())
+    }
+
+    async fn model(&mut self, this: Resource<ChatCompletionResponse>) -> Result<String> {
+        Ok(self.table.get(&this)?.model.clone())
+    }
+
+    async fn finish_reason(&mut self, this: Resource<ChatCompletionResponse>) -> Result<String> {
+        let response = self.table.get(&this)?;
+        Ok(response
+            .choices
+            .first()
+            .and_then(|choice| choice.finish_reason.clone())
+            .unwrap_or_else(|| "unknown".to_string()))
+    }
+
+    async fn prompt_tokens(&mut self, this: Resource<ChatCompletionResponse>) -> Result<u64> {
+        Ok(count(self.table.get(&this)?.usage.prompt_tokens))
+    }
+
+    async fn completion_tokens(&mut self, this: Resource<ChatCompletionResponse>) -> Result<u64> {
+        Ok(count(self.table.get(&this)?.usage.completion_tokens))
+    }
+
+    async fn total_tokens(&mut self, this: Resource<ChatCompletionResponse>) -> Result<u64> {
+        Ok(count(self.table.get(&this)?.usage.total_tokens))
+    }
+
+    async fn drop(&mut self, this: Resource<ChatCompletionResponse>) -> Result<()> {
+        self.table.delete(this)?;
+        Ok(())
+    }
+}
+
+impl HostTokenUsage for PluginHostState {
+    async fn plugin_id(&mut self, this: Resource<TokenUsage>) -> Result<String> {
+        Ok(self.table.get(&this)?.plugin_id.clone())
+    }
+
+    async fn model(&mut self, this: Resource<TokenUsage>) -> Result<String> {
+        Ok(self.table.get(&this)?.model.clone())
+    }
+
+    async fn operation(&mut self, this: Resource<TokenUsage>) -> Result<String> {
+        Ok(self.table.get(&this)?.operation.clone())
+    }
+
+    async fn prompt_tokens(&mut self, this: Resource<TokenUsage>) -> Result<u64> {
+        Ok(self.table.get(&this)?.prompt_tokens)
+    }
+
+    async fn completion_tokens(&mut self, this: Resource<TokenUsage>) -> Result<u64> {
+        Ok(self.table.get(&this)?.completion_tokens)
+    }
+
+    async fn total_tokens(&mut self, this: Resource<TokenUsage>) -> Result<u64> {
+        Ok(self.table.get(&this)?.total_tokens)
+    }
+
+    async fn drop(&mut self, this: Resource<TokenUsage>) -> Result<()> {
+        self.table.delete(this)?;
+        Ok(())
     }
 }
