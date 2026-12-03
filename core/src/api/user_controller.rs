@@ -1,3 +1,4 @@
+use crate::auth::middleware::find_active_user;
 use crate::auth::JwtUtil;
 use crate::dto::{
     CreateUserRequest, LoginRequest, LoginResponse, RefreshTokenRequest, RefreshTokenResponse,
@@ -30,7 +31,12 @@ pub async fn get_users<
     SB: crate::storage::StorageBackend,
 >(
     State(state): State<Arc<crate::api::post_controller::ExtendedAppState<PR, UR, SB>>>,
+    Extension(current_user): Extension<Arc<crate::auth::middleware::CurrentUser>>,
 ) -> Result<Json<Vec<UserResponse>>, StatusCode> {
+    if !current_user.is_admin() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
     match state.app_state.user_repository.find_all().await {
         Ok(users) => Ok(Json(users.into_iter().map(UserResponse::from).collect())),
         Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
@@ -60,7 +66,13 @@ pub async fn get_user<
 >(
     Path(id): Path<i64>,
     State(state): State<Arc<crate::api::post_controller::ExtendedAppState<PR, UR, SB>>>,
+    Extension(current_user): Extension<Arc<crate::auth::middleware::CurrentUser>>,
 ) -> Result<Json<UserResponse>, StatusCode> {
+    // Users can only see themselves
+    if current_user.id != id && !current_user.is_admin() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
     match state.app_state.user_repository.find_by_id(&id).await {
         Ok(Some(user)) => Ok(Json(UserResponse::from(user))),
         Ok(None) => Err(StatusCode::NOT_FOUND),
@@ -92,8 +104,8 @@ pub async fn create_user<
     Extension(current_user): Extension<Arc<crate::auth::middleware::CurrentUser>>,
     axum::Json(payload): axum::Json<CreateUserRequest>,
 ) -> Result<(axum::http::StatusCode, Json<UserResponse>), StatusCode> {
-    // Only admin or root can create users
-    if !current_user.is_admin() {
+    // Only administrators can create users, and only Root can create another Root
+    if !current_user.can_manage(&payload.role) {
         return Err(StatusCode::FORBIDDEN);
     }
 
@@ -157,13 +169,13 @@ pub async fn update_user<
         Err(_) => return Err(StatusCode::INTERNAL_SERVER_ERROR),
     };
 
-    // Check permissions: user can update themselves, or admin/root can update anyone
-    if current_user.id != id && !current_user.is_admin() {
-        return Err(StatusCode::FORBIDDEN);
-    }
-
-    // Only admin/root can change roles
-    if payload.role != existing_user.role && !current_user.is_admin() {
+    // Users can update themselves, except their role, so that a Root always remains
+    let allowed = if current_user.id == id {
+        payload.role == existing_user.role
+    } else {
+        current_user.can_manage(&existing_user.role) && current_user.can_manage(&payload.role)
+    };
+    if !allowed {
         return Err(StatusCode::FORBIDDEN);
     }
 
@@ -226,6 +238,17 @@ pub async fn delete_user<
         return Err(StatusCode::BAD_REQUEST);
     }
 
+    let user = state
+        .app_state
+        .user_repository
+        .find_by_id(&id)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    if !current_user.can_manage(&user.role) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
     match state.app_state.user_repository.delete(&id).await {
         Ok(true) => Ok(StatusCode::NO_CONTENT),
         Ok(false) => Err(StatusCode::NOT_FOUND),
@@ -243,6 +266,7 @@ pub async fn delete_user<
     responses(
         (status = 200, description = "Login successful", body = LoginResponse),
         (status = 401, description = "Invalid username or password"),
+        (status = 403, description = "The user is banned"),
         (status = 500, description = "Internal server error")
     ),
     tag = "Auth"
@@ -272,10 +296,13 @@ pub async fn login<PR: PostRepository, UR: UserRepository, SB: crate::storage::S
         );
         return Err(StatusCode::UNAUTHORIZED);
     }
-    tracing::info!(
-        "Password verification successful for user: {}",
-        payload.username
-    );
+    let Some(user) = find_active_user(&state.db, user.id)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    else {
+        tracing::warn!("Login of the banned user {} refused", payload.username);
+        return Err(StatusCode::FORBIDDEN);
+    };
 
     // Generate tokens
     let role_str = match user.role {
@@ -327,16 +354,10 @@ pub async fn refresh_token<
         .map_err(|_| StatusCode::UNAUTHORIZED)?;
 
     // Get user information
-    let user = match state
-        .app_state
-        .user_repository
-        .find_by_id(&claims.sub)
+    let user = find_active_user(&state.db, claims.sub)
         .await
-    {
-        Ok(Some(user)) => user,
-        Ok(None) => return Err(StatusCode::UNAUTHORIZED),
-        Err(_) => return Err(StatusCode::INTERNAL_SERVER_ERROR),
-    };
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::UNAUTHORIZED)?;
 
     // Generate new access token
     let role_str = match user.role {
