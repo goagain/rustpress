@@ -1,6 +1,8 @@
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { AuthenticatedApp } from './App';
+import App, { AuthenticatedApp } from './App';
+import { AuthorizePage } from './components/Admin/AuthorizePage';
+import { AccessPage } from './components/Admin/Settings/AccessPage';
 import { GeneralSettingsPage } from './components/Admin/Settings/GeneralSettingsPage';
 import { OpenAISettingsPage } from './components/Admin/Settings/OpenAISettingsPage';
 import { UsersPage } from './components/Admin/UsersPage';
@@ -30,6 +32,7 @@ root.render(
           element={<GeneralSettingsPage key="appearance" tabId="appearance" />}
         />
         <Route path="settings/openai" element={<OpenAISettingsPage />} />
+        <Route path="settings/access" element={<AccessPage />} />
         <Route path="users" element={<UsersPage />} />
         <Route path="posts" element={<PostsPage />} />
         <Route path="content-types" element={<ContentTypesPage />} />
@@ -37,6 +40,14 @@ root.render(
         <Route path="themes" element={<ThemesPage />} />
         <Route path="marketplace" element={<MarketplacePage />} />
       </Route>
+      <Route
+        path="authorize"
+        element={
+          <App>
+            <AuthorizePage />
+          </App>
+        }
+      />
     </Routes>
   </BrowserRouter>
 );

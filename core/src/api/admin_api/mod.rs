@@ -16,6 +16,7 @@ pub use post_controller::*;
 pub use user_controller::*;
 
 use crate::api::content_type_controller::{delete_content_type, put_content_type};
+use crate::api::oauth_controller::*;
 use crate::api::post_controller::ExtendedAppState;
 use crate::marketplace::MAX_PACKAGE_BYTES;
 use crate::repository::{PostRepository, UserRepository};
@@ -111,6 +112,23 @@ pub fn create_admin_router<
         .route(
             "/marketplace/install",
             post(install_from_marketplace::<PR, UR, SB>),
+        )
+        // Access for scripts and other apps
+        // GET    /api/admin/access               - Apps, tokens and possible scopes
+        // POST   /api/admin/access/tokens        - Create a personal token
+        // DELETE /api/admin/access/tokens/:id    - Revoke a token
+        // POST   /api/admin/access/apps          - Register an app
+        // DELETE /api/admin/access/apps/:id      - Remove an app and its tokens
+        // GET    /api/admin/access/authorization - What an app asks for
+        // POST   /api/admin/access/authorization - Approve or decline it
+        .route("/access", get(get_access::<PR, UR, SB>))
+        .route("/access/tokens", post(create_token::<PR, UR, SB>))
+        .route("/access/tokens/:id", delete(delete_token::<PR, UR, SB>))
+        .route("/access/apps", post(create_app::<PR, UR, SB>))
+        .route("/access/apps/:id", delete(delete_app::<PR, UR, SB>))
+        .route(
+            "/access/authorization",
+            get(get_authorization::<PR, UR, SB>).post(decide_authorization::<PR, UR, SB>),
         )
         // OpenAI API key management
         // GET /api/admin/openai/keys - Get all API keys

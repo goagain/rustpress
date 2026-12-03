@@ -467,7 +467,12 @@ pub async fn serve_admin_spa() -> impl IntoResponse {
 
 async fn serve_index(path: &str) -> Response {
     match tokio::fs::read_to_string(path).await {
-        Ok(html) => Html(html).into_response(),
+        // Other sites must not embed pages where the user approves something
+        Ok(html) => (
+            [(header::CONTENT_SECURITY_POLICY, "frame-ancestors 'none'")],
+            Html(html),
+        )
+            .into_response(),
         Err(e) => {
             tracing::error!("Failed to read {path}: {e}");
             (StatusCode::NOT_FOUND, format!("{path} not found")).into_response()

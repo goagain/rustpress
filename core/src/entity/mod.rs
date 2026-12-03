@@ -2,6 +2,9 @@
 
 pub mod prelude;
 
+pub mod api_apps;
+pub mod api_codes;
+pub mod api_tokens;
 pub mod content_types;
 pub mod openai_api_keys;
 pub mod plugin_permissions;

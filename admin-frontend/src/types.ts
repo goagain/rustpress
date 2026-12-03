@@ -246,3 +246,39 @@ export interface ThemeInfo {
   active: boolean;
   removable: boolean;
 }
+
+export interface ApiScope {
+  id: string;
+  description: string;
+}
+
+export interface ApiApp {
+  id: string;
+  name: string;
+  redirect_uris: string[];
+}
+
+export interface ApiTokenInfo {
+  id: number;
+  name: string;
+  username: string;
+  app_id: string | null;
+  scopes: string[];
+  created_at: string;
+  expires_at: string | null;
+  last_used_at: string | null;
+}
+
+export interface AccessOverview {
+  scopes: ApiScope[];
+  apps: ApiApp[];
+  tokens: ApiTokenInfo[];
+}
+
+export interface AuthorizationInfo {
+  app: string;
+  destination: string;
+  scopes: ApiScope[];
+  username: string;
+  valid_days: number;
+}

@@ -15,7 +15,7 @@ pub const POST: &str = "post";
 
 /// First path segments that are used by the server itself
 const RESERVED_SLUGS: &[&str] = &[
-    "admin", "api", "api-doc", "assets", "category", "login", "posts", "swagger-ui", "theme",
+    "admin", "api", "api-doc", "assets", "category", "login", "oauth", "posts", "swagger-ui", "theme",
     "uploads", "write",
 ];
 
