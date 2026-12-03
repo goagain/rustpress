@@ -120,6 +120,10 @@ Field types are `text`, `textarea`, `url`, `image`, `number`, `boolean`, `date`,
 
 The React app in `frontend` is only for writing: sign in at `/write`. Set **Site URL** under Admin > Settings to enable the RSS feed (`/feed.xml`), the sitemap and canonical links.
 
+## 🔑 Publishing with the API
+
+Scripts and other apps can publish entries with a token that has only the permissions you choose. Create tokens and connect apps with OAuth under **Admin > Settings > API access**. See [API.md](API.md).
+
 ## 🔌 Plugin System
 
 RustPress features a comprehensive plugin system using RPK (RustPress Plugin) packages. RPK is a ZIP-based format containing plugin code, assets, and a TOML manifest with explicit permission declarations.

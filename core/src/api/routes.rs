@@ -1,9 +1,11 @@
 use crate::api::admin_api;
 use crate::api::content_type_controller::get_content_types;
+use crate::api::oauth_controller::{authorize_page, exchange_code, revoke_token};
 use crate::api::page_controller::*;
 use crate::api::post_controller::{ApiDoc, *};
 use crate::api::upload_controller::*;
 use crate::api::user_controller::*;
+use crate::auth::api_token::{Scope, require_scope};
 use crate::auth::middleware::auth_middleware;
 use crate::repository::{PostRepository, UserRepository};
 use crate::storage::StorageBackend;
@@ -50,19 +52,41 @@ pub fn create_router<
         .route("/api/auth/refresh", post(refresh_token::<PR, UR, SB>))
         // Public posts endpoints
         .route("/api/posts", get(get_posts::<PR, UR, SB>))
-        .route("/api/posts/:id", get(get_post::<PR, UR, SB>));
+        .route("/api/posts/:id", get(get_post::<PR, UR, SB>))
+        // OAuth for other apps
+        // GET  /oauth/authorize - Ask the user for access
+        // POST /oauth/token     - Exchange the code for a token
+        // POST /oauth/revoke    - Delete a token
+        .route("/oauth/authorize", get(authorize_page))
+        .route("/oauth/token", post(exchange_code::<PR, UR, SB>))
+        .route("/oauth/revoke", post(revoke_token::<PR, UR, SB>));
 
-    // Protected routes (authentication required)
-    let protected_routes = Router::new()
-        // Posts RESTful API (protected)
-        // POST   /api/posts      - Create new post
-        // PUT    /api/posts/:id  - Full update post
-        // DELETE /api/posts/:id  - Delete post
+    // Routes that also accept API tokens with the given scope
+    let scope =
+        |scope: Scope| middleware::from_fn_with_state((state.db.clone(), scope), require_scope);
+    let api_routes = Router::new()
+        // POST /api/posts         - Create new post
+        // PUT  /api/posts/:id     - Update post
+        // GET  /api/content-types - Types and their fields
         .route("/api/posts", post(create_post::<PR, UR, SB>))
-        .route(
-            "/api/posts/:id",
-            put(update_post::<PR, UR, SB>).delete(delete_post::<PR, UR, SB>),
+        .route("/api/posts/:id", put(update_post::<PR, UR, SB>))
+        .route("/api/content-types", get(get_content_types::<PR, UR, SB>))
+        .route_layer(scope(Scope::PostsWrite))
+        .merge(
+            // DELETE /api/posts/:id - Delete post
+            Router::new()
+                .route("/api/posts/:id", delete(delete_post::<PR, UR, SB>))
+                .route_layer(scope(Scope::PostsDelete)),
         )
+        .merge(
+            // POST /api/upload/image - Upload image
+            Router::new()
+                .route("/api/upload/image", post(upload_image::<PR, UR, SB>))
+                .route_layer(scope(Scope::MediaWrite)),
+        );
+
+    // Protected routes (login required)
+    let protected_routes = Router::new()
         // Post version management
         .route(
             "/api/posts/:id/versions",
@@ -100,10 +124,6 @@ pub fn create_router<
                 .put(update_user::<PR, UR, SB>)
                 .delete(delete_user::<PR, UR, SB>),
         )
-        .route("/api/content-types", get(get_content_types::<PR, UR, SB>))
-        // Upload API
-        // POST /api/upload/image - Upload image
-        .route("/api/upload/image", post(upload_image::<PR, UR, SB>))
         .layer(middleware::from_fn(auth_middleware));
 
     // Admin API router (all routes under /api/admin/*)
@@ -139,6 +159,7 @@ pub fn create_router<
 
     Router::new()
         .merge(public_routes)
+        .merge(api_routes)
         .merge(protected_routes)
         // Nest admin router under /api/admin
         .nest("/api/admin", admin_router)

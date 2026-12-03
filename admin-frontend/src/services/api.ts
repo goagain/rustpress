@@ -15,6 +15,8 @@ import type {
   InstallOutcome,
   MarketplaceListing,
   ThemeInfo,
+  AccessOverview,
+  AuthorizationInfo,
   OpenAIApiKeyResponse,
   CreateOpenAIApiKeyRequest,
   UpdateOpenAIApiKeyRequest,
@@ -104,8 +106,8 @@ const authenticatedFetch = async (
       };
       response = await fetch(url, { ...options, headers: newHeaders });
     } else {
+      // The app notices this and asks for the login, without leaving the page
       clearTokens();
-      window.location.href = '/login';
     }
   }
 
@@ -418,6 +420,81 @@ export const api = {
     if (!response.ok) {
       throw new Error(await errorMessage(response, 'Failed to delete the content type'));
     }
+  },
+
+  // Access for scripts and other apps
+  async getAccess(): Promise<AccessOverview> {
+    const response = await authenticatedFetch(`${API_BASE_URL}/admin/access`);
+    if (!response.ok) {
+      throw new Error(await errorMessage(response, 'Failed to load API access'));
+    }
+    return response.json();
+  },
+
+  async createApiToken(
+    name: string,
+    scopes: string[],
+    expiresInDays: number | null
+  ): Promise<string> {
+    const response = await authenticatedFetch(`${API_BASE_URL}/admin/access/tokens`, {
+      method: 'POST',
+      body: JSON.stringify({ name, scopes, expires_in_days: expiresInDays }),
+    });
+    if (!response.ok) {
+      throw new Error(await errorMessage(response, 'Failed to create the token'));
+    }
+    return (await response.json()).token;
+  },
+
+  async deleteApiToken(id: number): Promise<void> {
+    const response = await authenticatedFetch(`${API_BASE_URL}/admin/access/tokens/${id}`, {
+      method: 'DELETE',
+    });
+    if (!response.ok) {
+      throw new Error(await errorMessage(response, 'Failed to revoke the token'));
+    }
+  },
+
+  async createApiApp(name: string, redirectUris: string[]): Promise<void> {
+    const response = await authenticatedFetch(`${API_BASE_URL}/admin/access/apps`, {
+      method: 'POST',
+      body: JSON.stringify({ name, redirect_uris: redirectUris }),
+    });
+    if (!response.ok) {
+      throw new Error(await errorMessage(response, 'Failed to register the app'));
+    }
+  },
+
+  async deleteApiApp(id: string): Promise<void> {
+    const response = await authenticatedFetch(`${API_BASE_URL}/admin/access/apps/${id}`, {
+      method: 'DELETE',
+    });
+    if (!response.ok) {
+      throw new Error(await errorMessage(response, 'Failed to remove the app'));
+    }
+  },
+
+  // `search` is the query string that the app sent the browser with
+  async getAuthorization(search: string): Promise<AuthorizationInfo> {
+    const response = await authenticatedFetch(
+      `${API_BASE_URL}/admin/access/authorization${search}`
+    );
+    if (!response.ok) {
+      throw new Error(await errorMessage(response, 'This request is not valid'));
+    }
+    return response.json();
+  },
+
+  async decideAuthorization(search: string, approve: boolean): Promise<string> {
+    const request = Object.fromEntries(new URLSearchParams(search));
+    const response = await authenticatedFetch(`${API_BASE_URL}/admin/access/authorization`, {
+      method: 'POST',
+      body: JSON.stringify({ ...request, approve }),
+    });
+    if (!response.ok) {
+      throw new Error(await errorMessage(response, 'Something went wrong'));
+    }
+    return (await response.json()).redirect_to;
   },
 
   // OpenAI API methods

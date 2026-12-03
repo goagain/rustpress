@@ -18,18 +18,26 @@ pub struct CurrentUser {
 
 impl From<Claims> for CurrentUser {
     fn from(claims: Claims) -> Self {
-        let role = match claims.role.as_str() {
-            "Root" => UserRole::Root,
-            "Admin" => UserRole::Admin,
-            _ => UserRole::User,
-        };
-
         CurrentUser {
             id: claims.sub,
             username: claims.username,
-            role,
+            role: parse_role(&claims.role),
         }
     }
+}
+
+pub fn parse_role(role: &str) -> UserRole {
+    match role {
+        "Root" => UserRole::Root,
+        "Admin" => UserRole::Admin,
+        _ => UserRole::User,
+    }
+}
+
+/// The user of a login token
+pub fn login_user(token: &str) -> Option<CurrentUser> {
+    let claims = JwtUtil::verify_token(token).ok()?;
+    (claims.token_type == "access").then(|| claims.into())
 }
 
 /// Authentication middleware
@@ -39,20 +47,8 @@ pub async fn auth_middleware(
     next: Next,
 ) -> Result<Response, StatusCode> {
     // Extract token from Authorization header
-    let token = extract_token_from_headers(request.headers())
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-
-    // Verify token
-    let claims = JwtUtil::verify_token(&token)
-        .map_err(|_| StatusCode::UNAUTHORIZED)?;
-
-    // Ensure it's an access token
-    if claims.token_type != "access" {
-        return Err(StatusCode::UNAUTHORIZED);
-    }
-
-    // Create CurrentUser from claims
-    let current_user = CurrentUser::from(claims);
+    let token = bearer_token(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
+    let current_user = login_user(&token).ok_or(StatusCode::UNAUTHORIZED)?;
 
     // Store in request extensions
     // In Axum 0.7+, we store the value directly, not wrapped in Extension
@@ -69,21 +65,15 @@ pub async fn optional_auth_middleware(
     next: Next,
 ) -> Response {
     // Try to extract and verify token
-    if let Some(token) = extract_token_from_headers(request.headers()) {
-        if let Ok(claims) = JwtUtil::verify_token(&token) {
-            if claims.token_type == "access" {
-                let current_user = CurrentUser::from(claims);
-                // In Axum 0.7+, we store the value directly, not wrapped in Extension
-                request.extensions_mut().insert(Arc::new(current_user));
-            }
-        }
+    if let Some(user) = bearer_token(request.headers()).and_then(|token| login_user(&token)) {
+        request.extensions_mut().insert(Arc::new(user));
     }
 
     next.run(request).await
 }
 
-/// Extract JWT token from Authorization header
-fn extract_token_from_headers(headers: &HeaderMap) -> Option<String> {
+/// Extract the token from the Authorization header
+pub fn bearer_token(headers: &HeaderMap) -> Option<String> {
     headers
         .get("authorization")
         .and_then(|h| h.to_str().ok())

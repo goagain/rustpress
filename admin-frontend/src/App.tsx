@@ -4,7 +4,12 @@ import { AdminPanel } from './components/Admin/AdminPanel';
 import { LoginForm } from './components/Auth/LoginForm';
 import { api, isAuthenticated, clearTokens } from './services/api';
 
-export default function App() {
+interface AppProps {
+  /** Shown instead of the admin panel, after the login */
+  children?: React.ReactNode;
+}
+
+export default function App({ children }: AppProps) {
   const [authenticated, setAuthenticated] = useState(false);
   const [checking, setChecking] = useState(true);
 
@@ -49,6 +54,10 @@ export default function App() {
 
   if (!authenticated) {
     return <LoginForm onSuccess={handleLoginSuccess} />;
+  }
+
+  if (children) {
+    return <>{children}</>;
   }
 
   return (
