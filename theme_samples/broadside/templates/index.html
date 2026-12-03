@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% from "macros.html" import bills, notices, pager %}
+{% block main %}
+{%- if page.kind == "404" %}
+<h1 class="headline">There is no page at this address.</h1>
+<p><a href="/">Go to the home page</a></p>
+{%- else %}
+<h1 class="title">{{ page.title or site.title }}</h1>
+{%- if not posts %}
+<p>Nothing published here yet.</p>
+{%- elif posts[0].type.id == "post" %}
+{{ notices(posts) }}
+{%- else %}
+{{ bills(posts) }}
+{%- endif %}
+{{ pager(page) }}
+{%- endif %}
+{% endblock %}

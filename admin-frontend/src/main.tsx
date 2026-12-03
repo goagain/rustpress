@@ -7,6 +7,8 @@ import { UsersPage } from './components/Admin/UsersPage';
 import { PostsPage } from './components/Admin/PostsPage';
 import { ContentTypesPage } from './components/Admin/ContentTypesPage';
 import { PluginsPage } from './components/Admin/PluginsPage';
+import { ThemesPage } from './components/Admin/ThemesPage';
+import { MarketplacePage } from './components/Admin/MarketplacePage';
 import './index.css';
 
 const container = document.getElementById('admin-react-root');
@@ -32,6 +34,8 @@ root.render(
         <Route path="posts" element={<PostsPage />} />
         <Route path="content-types" element={<ContentTypesPage />} />
         <Route path="plugins" element={<PluginsPage />} />
+        <Route path="themes" element={<ThemesPage />} />
+        <Route path="marketplace" element={<MarketplacePage />} />
       </Route>
     </Routes>
   </BrowserRouter>

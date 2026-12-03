@@ -33,12 +33,13 @@ services:
       RUST_LOG: info
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (openssl rand -hex 32)}
       ROOT_PASSWORD: ${ROOT_PASSWORD:-}
+      MARKETPLACE_URL: ${MARKETPLACE_URL:-}
     ports:
       - "3000:3000"
     volumes:
       - uploads_data:/app/uploads
       - ./installed_plugins:/app/installed_plugins
-      - ./themes:/app/themes:ro
+      - ./themes:/app/themes
     depends_on:
       postgres:
         condition: service_healthy

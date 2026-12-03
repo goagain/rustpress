@@ -85,6 +85,17 @@ Future enhancements include:
 
 Public pages are rendered on the server by a theme, so search engines and link previews see the full content. Themes contain templates, CSS and settings but no code. See [THEMES.md](THEMES.md) to make one.
 
+## 🛒 Marketplace
+
+Plugins and themes can be installed and updated under **Admin > Marketplace**. The catalog is the GitHub repository [rustpress/marketplace](https://github.com/rustpress/marketplace), where packages are submitted as pull requests.
+
+- The catalog contains the SHA-256 of every package, so a file that was replaced after the review is refused.
+- The permissions of a plugin are shown before it is installed, and must match the package.
+- If an update needs more permissions, the plugin stops until you approve them.
+- Nothing is updated automatically.
+
+To use another catalog, set `MARKETPLACE_URL` to its `index.json`.
+
 ## 🧩 Content Types
 
 Besides blog posts, a site can have projects, talks, products or anything else with its own fields and address. A `project` type is included as a starting point for portfolios. Manage types under **Admin > Content types**, or let a plugin define them:

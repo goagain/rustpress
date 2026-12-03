@@ -4,6 +4,7 @@
 name = "products"
 version = "0.1.0"
 edition = "2024"
+description = "A small product catalog that sells through payment links."
 
 [lib]
 crate-type = ["cdylib"]
@@ -19,9 +20,10 @@ lto = true
 strip = true
 
 [package.metadata.rustpress]
-title = "products"
+title = "Products"
+author = "RustPress"
 # Unique ID: letters, digits, ".", "-" and "_"
-package-id = "com.example.products"
+package-id = "rustpress.products"
 
 # Hooks this plugin handles. Each must also be exported from the world in src/lib.rs.
 #   filter_post_published   needs "post:write"

@@ -40,7 +40,8 @@ pub struct ExtendedAppState<
     pub storage: Arc<SB>,
     pub db: Arc<sea_orm::DatabaseConnection>,
     pub plugin_registry: Arc<crate::plugin::registry::PluginRegistry>,
-    pub themes: crate::theme::ThemeManager,
+    pub themes: Arc<crate::theme::ThemeManager>,
+    pub marketplace: crate::marketplace::Marketplace,
 }
 
 impl<PR: PostRepository, UR: UserRepository, SB: crate::storage::StorageBackend>
@@ -57,7 +58,8 @@ impl<PR: PostRepository, UR: UserRepository, SB: crate::storage::StorageBackend>
             storage,
             db: Arc::new(db),
             plugin_registry,
-            themes: crate::theme::ThemeManager::new("themes"),
+            themes: Arc::new(crate::theme::ThemeManager::new("themes")),
+            marketplace: crate::marketplace::Marketplace::from_env(),
         }
     }
 }

@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "macros.html" import bills, notices, pager %}
+{% block main %}
+{%- set featured = get_posts(type=theme.featured_type | trim, limit=8) if theme.featured_type | trim else [] %}
+{%- if page.number == 1 %}
+<h1 class="headline">{{ (theme.headline | trim) or site.description or site.title }}</h1>
+{%- if featured %}
+<section aria-label="{{ featured[0].type.plural_label }}">
+{{ bills(featured) }}
+</section>
+{%- endif %}
+{%- else %}
+<h1 class="title">Writing</h1>
+{%- endif %}
+{%- if posts %}
+<section aria-labelledby="writing">
+  <h2 id="writing"{% if page.number > 1 %} hidden{% endif %}>Writing</h2>
+  {{ notices(posts) }}
+</section>
+{%- elif not featured %}
+<p>Nothing published here yet.</p>
+{%- endif %}
+{{ pager(page) }}
+{% endblock %}

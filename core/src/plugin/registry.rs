@@ -31,6 +31,56 @@ fn resolve_permissions(
     declared.required.iter().chain(optional).cloned().collect()
 }
 
+/// Status and permissions of an installed plugin after an update. An update
+/// never receives permissions that were not approved before.
+fn plan_update(
+    status: &str,
+    granted: &HashSet<String>,
+    declared: &crate::dto::plugin::ManifestPermissions,
+) -> (&'static str, HashSet<String>) {
+    let kept = declared
+        .required
+        .iter()
+        .chain(&declared.optional)
+        .filter(|p| granted.contains(*p))
+        .cloned()
+        .collect();
+    let status = if !matches!(status, "enabled" | "pending_review") {
+        "disabled"
+    } else if declared.required.iter().all(|p| granted.contains(p)) {
+        "enabled"
+    } else {
+        "pending_review"
+    };
+    (status, kept)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallOutcome {
+    Installed,
+    Updated,
+    /// Updated, but stopped until new permissions are approved
+    NeedsReview,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum InstallError {
+    /// The reason is meant for the administrator
+    #[error("{0}")]
+    Refused(String),
+    #[error("{0}")]
+    Internal(String),
+}
+
+fn refused(e: impl std::fmt::Display) -> InstallError {
+    InstallError::Refused(e.to_string())
+}
+
+fn internal(e: impl std::fmt::Display) -> InstallError {
+    InstallError::Internal(e.to_string())
+}
+
 /// A plugin decided that a post must not be published. Unlike a crash, this is
 /// meant for the author to read.
 #[derive(Debug, thiserror::Error)]
@@ -46,6 +96,8 @@ pub struct PluginRegistry {
     db: Arc<sea_orm::DatabaseConnection>,
     rpk_processor: Arc<crate::rpk::RpkProcessor>,
     ai_service: Option<Arc<AiService>>,
+    /// Only one plugin is installed, updated or removed at a time
+    install_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl PluginRegistry {
@@ -63,6 +115,7 @@ impl PluginRegistry {
             hook_to_plugins: Arc::new(RwLock::new(HashMap::new())),
             rpk_processor,
             ai_service,
+            install_lock: Arc::default(),
         }
     }
 
@@ -401,70 +454,118 @@ impl PluginRegistry {
             .await
     }
 
-    /// Install a plugin from RPK data
-    pub async fn install_plugin(
-        &self,
-        rpk_data: &[u8],
-    ) -> Result<
-        (serde_json::Value, crate::dto::plugin::PluginUpdateAnalysis),
-        Box<dyn std::error::Error + Send + Sync>,
-    > {
+    /// Install a plugin, or update it if an older version is installed.
+    ///
+    /// New plugins are disabled. An update keeps running with the permissions
+    /// it already has; if it needs more, it stops until they are approved.
+    pub async fn install_plugin(&self, rpk_data: &[u8]) -> Result<InstallOutcome, InstallError> {
         use sea_orm::{ActiveModelTrait, Set};
 
-        // Read the RPK archive and extract the plugin manifest
-        let package = crate::rpk::parse_rpk(rpk_data)?;
+        let _guard = self.install_lock.lock().await;
+        let package = crate::rpk::parse_rpk(rpk_data).map_err(refused)?;
+        let manifest = package.manifest;
+        self.compile(manifest.clone(), package.wasm)
+            .await
+            .map_err(|e| InstallError::Refused(format!("{e:#}")))?;
+        let manifest_json = serde_json::to_value(&manifest).map_err(internal)?;
+        let id = &manifest.package.id;
+        let version = &manifest.package.version;
 
-        // Extract plugin_id and version from the package manifest
-        let plugin_id = package.manifest.package.id.clone();
-        let version = package.manifest.package.version.clone();
-        let manifest_plugin_id = package.manifest.package.id.clone();
-
-        // Check if plugin already exists
-        let existing_plugin = crate::entity::plugins::Entity::find()
-            .filter(crate::entity::plugins::Column::PluginId.eq(&plugin_id))
+        let existing = crate::entity::plugins::Entity::find()
+            .filter(crate::entity::plugins::Column::PluginId.eq(id))
             .one(&*self.db)
-            .await?;
+            .await
+            .map_err(internal)?;
 
-        if existing_plugin.is_some() {
-            return Err("Plugin already exists".into());
+        let Some(old) = existing else {
+            self.rpk_processor
+                .install_rpk(id, version, rpk_data)
+                .await
+                .map_err(internal)?;
+            crate::entity::plugins::ActiveModel {
+                name: Set(id.clone()),
+                plugin_id: Set(id.clone()),
+                description: Set(manifest.package.description.clone()),
+                version: Set(version.clone()),
+                enabled: Set(false),
+                status: Set("disabled".to_string()),
+                config: Set(None),
+                manifest: Set(Some(manifest_json)),
+                created_at: Set(chrono::Utc::now().into()),
+                updated_at: Set(chrono::Utc::now().into()),
+                ..Default::default()
+            }
+            .insert(&*self.db)
+            .await
+            .map_err(internal)?;
+            return Ok(InstallOutcome::Installed);
+        };
+
+        let parse = |v: &str| semver::Version::parse(v).ok();
+        if parse(&old.version).is_some_and(|old| parse(version).is_some_and(|new| new <= old)) {
+            return Err(InstallError::Refused(format!(
+                "Version {} is already installed",
+                old.version
+            )));
         }
 
-        // Save RPK file
+        let granted = stored_permissions(&old).unwrap_or_default();
+        let (status, permissions) = plan_update(&old.status, &granted, &manifest.permissions);
+        let mut updated = old.clone();
+        updated.manifest = Some(manifest_json.clone());
+        if status == "enabled" {
+            self.check_content_types(&updated).await?;
+        }
+
         self.rpk_processor
-            .install_rpk(&plugin_id, &version, rpk_data)
-            .await?;
+            .install_rpk(id, version, rpk_data)
+            .await
+            .map_err(internal)?;
+        let mut model: crate::entity::plugins::ActiveModel = old.clone().into();
+        model.description = Set(manifest.package.description.clone());
+        model.version = Set(version.clone());
+        model.manifest = Set(Some(manifest_json));
+        model.enabled = Set(status == "enabled");
+        model.status = Set(status.to_string());
+        model.granted_permissions = Set(Some(serde_json::json!(permissions)));
+        model.updated_at = Set(chrono::Utc::now().into());
+        let updated = model.update(&*self.db).await.map_err(internal)?;
 
-        // Create plugin record in database
-        let manifest_json = serde_json::to_value(&package.manifest)?;
-        let version = package.manifest.package.version.clone();
-        let plugin_model = crate::entity::plugins::ActiveModel {
-            name: Set(plugin_id.to_string()),
-            plugin_id: Set(manifest_plugin_id),
-            description: Set(package.manifest.package.description.clone()),
-            version: Set(version.clone()),
-            enabled: Set(false),
-            status: Set("disabled".to_string()),
-            config: Set(None),
-            manifest: Set(Some(manifest_json.clone())),
-            created_at: Set(chrono::Utc::now().into()),
-            updated_at: Set(chrono::Utc::now().into()),
-            ..Default::default()
+        // Prepare the new version first, so that the switch is quick
+        let loaded = if updated.enabled {
+            let loaded = self.load_plugin_from_rpk_data(rpk_data, &updated).await;
+            Some(loaded.map_err(internal)?)
+        } else {
+            None
         };
+        self.unregister_plugin(id).await.map_err(internal)?;
+        if let Some(loaded) = loaded {
+            self.register_plugin(&loaded).await.map_err(internal)?;
+        }
+        if let Err(e) = self.rpk_processor.uninstall_rpk(id, &old.version).await {
+            tracing::warn!("Could not delete {id} {}: {e}", old.version);
+        }
+        Ok(if status == "pending_review" {
+            InstallOutcome::NeedsReview
+        } else {
+            InstallOutcome::Updated
+        })
+    }
 
-        plugin_model.insert(&*self.db).await?;
-
-        // Analyze update (new installation)
-        let analysis = crate::dto::plugin::PluginUpdateAnalysis {
-            plugin_id: plugin_id.to_string(),
-            current_version: "0.0.0".to_string(),
-            new_version: version,
-            status: crate::dto::plugin::PluginUpdateStatus::NeedsReview,
-            new_required_permissions: package.manifest.permissions.required.clone(),
-            new_optional_permissions: Vec::new(), // Optional permissions not used in new format
-            message: "New plugin installation requires permission review".to_string(),
-        };
-
-        Ok((manifest_json, analysis))
+    /// Check that the content types a plugin declares are not used by others
+    pub async fn check_content_types(
+        &self,
+        plugin: &crate::entity::plugins::Model,
+    ) -> Result<(), InstallError> {
+        let mut types = crate::content::load(&self.db).await.map_err(internal)?;
+        types.retain(|t| t.plugin.as_ref() != Some(&plugin.plugin_id));
+        for content_type in crate::content::declared_by(plugin) {
+            if let Some(problem) = crate::content::conflict(&types, &content_type) {
+                return Err(InstallError::Refused(problem));
+            }
+            types.push(content_type);
+        }
+        Ok(())
     }
 
     /// Uninstall a plugin
@@ -472,15 +573,23 @@ impl PluginRegistry {
         &self,
         plugin_id: &str,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        // Remove from registry first
+        let _guard = self.install_lock.lock().await;
         self.unregister_plugin(plugin_id).await?;
 
-        // Remove from database
+        let installed = crate::entity::plugins::Entity::find()
+            .filter(crate::entity::plugins::Column::PluginId.eq(plugin_id))
+            .all(&*self.db)
+            .await?;
         crate::entity::plugins::Entity::delete_many()
-            .filter(crate::entity::plugins::Column::Name.eq(plugin_id))
+            .filter(crate::entity::plugins::Column::PluginId.eq(plugin_id))
             .exec(&*self.db)
             .await?;
-
+        for plugin in installed {
+            let version = &plugin.version;
+            if let Err(e) = self.rpk_processor.uninstall_rpk(plugin_id, version).await {
+                tracing::warn!("Could not delete {plugin_id} {version}: {e}");
+            }
+        }
         Ok(())
     }
 
@@ -677,6 +786,24 @@ mod tests {
             resolve_permissions(&declared, &approved),
             HashSet::from(["post:write".to_string(), "ai:chat".to_string()])
         );
+    }
+
+    #[test]
+    fn updates_never_gain_permissions_silently() {
+        let set = |p: &[&str]| p.iter().map(|p| p.to_string()).collect::<HashSet<_>>();
+        let declared = crate::dto::plugin::ManifestPermissions {
+            required: vec!["post:write".into()],
+            optional: vec!["ai:chat".into()],
+        };
+        let plan = |status: &str, granted: &[&str]| plan_update(status, &set(granted), &declared);
+        assert_eq!(plan("enabled", &["post:write"]), ("enabled", set(&["post:write"])));
+        assert_eq!(
+            plan("enabled", &["post:write", "ai:chat", "ai:usage"]),
+            ("enabled", set(&["post:write", "ai:chat"]))
+        );
+        assert_eq!(plan("enabled", &["ai:chat"]), ("pending_review", set(&["ai:chat"])));
+        assert_eq!(plan("pending_review", &[]).0, "pending_review");
+        assert_eq!(plan("disabled", &["post:write"]).0, "disabled");
     }
 
     /// Plugins compiled against past versions of the plugin API. Every one of

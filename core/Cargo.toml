@@ -20,7 +20,7 @@ sea-orm = { version = "0.12", features = ["runtime-tokio-native-tls", "sqlx-post
 async-trait = "0.1"
 dotenv = "0.15"
 regex = "1.12.2"
-url = "2.5"
+url = { version = "2.5", features = ["serde"] }
 utoipa = { version = "4.2", features = ["axum_extras", "chrono"] }
 utoipa-swagger-ui = { version = "6.0", features = ["axum"] }
 jsonwebtoken = "9.2"
@@ -45,6 +45,8 @@ pulldown-cmark = { version = "0.13", default-features = false, features = ["html
 ammonia = "4.1"
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "html", "parsing", "regex-fancy"] }
 include_dir = "0.7"
+semver = { version = "1", features = ["serde"] }
+sha2 = "0.10"
 percent-encoding = "2"
 
 [dev-dependencies]

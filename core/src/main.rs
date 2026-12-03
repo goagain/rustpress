@@ -10,6 +10,7 @@ mod auth;
 mod content;
 mod dto;
 mod entity;
+mod marketplace;
 mod metrics;
 mod metrics_middleware;
 mod plugin;

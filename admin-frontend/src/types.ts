@@ -218,3 +218,31 @@ export interface ListOpenAIModelsResponse {
 export interface SetDefaultModelRequest {
   model_id: string;
 }
+
+export type InstallOutcome = 'installed' | 'updated' | 'needs_review';
+
+export interface MarketplaceListing {
+  kind: 'plugin' | 'theme';
+  id: string;
+  name: string;
+  description: string;
+  author: string;
+  homepage: string;
+  version: string;
+  size: number;
+  permissions: string[];
+  optional_permissions: string[];
+  installed: string | null;
+  action: 'install' | 'update' | null;
+  problem: string | null;
+}
+
+export interface ThemeInfo {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  author: string;
+  active: boolean;
+  removable: boolean;
+}

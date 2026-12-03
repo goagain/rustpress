@@ -129,24 +129,28 @@ fn plugin_limits() -> StoreLimits {
         .build()
 }
 
-/// Check that this server provides the API version a plugin was built for.
-pub fn check_api_version(manifest: &PluginManifest) -> Result<(), String> {
-    let (major, minor) = API_VERSION;
-    let api = &manifest.plugin.api;
+/// Check that this server provides the API version a plugin or theme was made
+/// for. `what` is "plugin" or "theme".
+pub fn check_api(what: &str, api: &str, provided: (u32, u32)) -> Result<(), String> {
+    let (major, minor) = provided;
     let parsed = api
         .split_once('.')
         .and_then(|(a, b)| Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?)));
     match parsed {
-        None => Err(format!("Invalid plugin API version {api:?}")),
+        None => Err(format!("Invalid {what} API version {api:?}")),
         Some((m, n)) if m > major || (m == major && n > minor) => Err(format!(
-            "This plugin needs plugin API {api}, but this server provides {major}.{minor}. \
+            "This {what} needs {what} API {api}, but this server provides {major}.{minor}. \
              Update RustPress to use it"
         )),
         Some((m, _)) if m < major => Err(format!(
-            "This plugin was built for plugin API {api}, which this server no longer supports"
+            "This {what} was made for {what} API {api}, which this server no longer supports"
         )),
         Some(_) => Ok(()),
     }
+}
+
+pub fn check_api_version(manifest: &PluginManifest) -> Result<(), String> {
+    check_api("plugin", &manifest.plugin.api, API_VERSION)
 }
 
 /// Check that every hook exists and that the manifest declares the permission
@@ -179,10 +183,7 @@ mod tests {
     use super::*;
 
     fn check(api: &str) -> Result<(), String> {
-        let manifest = format!(
-            "[package]\nid = \"a\"\nname = \"a\"\nversion = \"1.0.0\"\n[plugin]\napi = {api:?}\n"
-        );
-        check_api_version(&toml::from_str(&manifest).unwrap())
+        check_api("plugin", api, API_VERSION)
     }
 
     #[test]

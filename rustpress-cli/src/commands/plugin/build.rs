@@ -184,6 +184,14 @@ fn generate_manifest(output_dir: &Path) -> Result<()> {
             package_table.insert("title".to_string(), toml::Value::String(title.to_string()));
         }
 
+        // Author
+        if let Some(author) = metadata.get("author").and_then(|a| a.as_str()) {
+            package_table.insert(
+                "author".to_string(),
+                toml::Value::String(author.to_string()),
+            );
+        }
+
         // Icon
         if let Some(icon) = metadata.get("icon").and_then(|i| i.as_str()) {
             package_table.insert("icon".to_string(), toml::Value::String(icon.to_string()));

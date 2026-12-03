@@ -18,6 +18,8 @@ struct Cli {
 enum Commands {
     /// Plugin management commands
     Plugin(commands::plugin::PluginArgs),
+    /// Theme management commands
+    Theme(commands::theme::ThemeArgs),
 }
 
 fn main() {
@@ -43,6 +45,7 @@ fn run() -> anyhow::Result<()> {
         Commands::Plugin(plugin_args) => {
             commands::plugin::handle_plugin_command(&plugin_args)?;
         }
+        Commands::Theme(theme_args) => commands::theme::handle_theme_command(&theme_args)?,
     }
 
     Ok(())

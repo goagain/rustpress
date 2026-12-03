@@ -14,6 +14,8 @@ export function AdminPanel({ children }: AdminPanelProps) {
     { id: 'posts', label: 'Content', path: '/posts' },
     { id: 'content-types', label: 'Content types', path: '/content-types' },
     { id: 'plugins', label: 'Plugins', path: '/plugins' },
+    { id: 'themes', label: 'Themes', path: '/themes' },
+    { id: 'marketplace', label: 'Marketplace', path: '/marketplace' },
   ];
 
   const settingsSubTabs = [
@@ -29,6 +31,8 @@ export function AdminPanel({ children }: AdminPanelProps) {
     if (path.includes('/posts')) return 'posts';
     if (path.includes('/content-types')) return 'content-types';
     if (path.includes('/plugins')) return 'plugins';
+    if (path.includes('/themes')) return 'themes';
+    if (path.includes('/marketplace')) return 'marketplace';
     return 'settings';
   };
 
@@ -66,7 +70,7 @@ export function AdminPanel({ children }: AdminPanelProps) {
       {/* Tabs */}
       <div className="bg-white border-b border-gray-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex space-x-1">
+          <div className="flex space-x-1 overflow-x-auto whitespace-nowrap">
             {tabs.map((tab) => (
               <Link
                 key={tab.id}

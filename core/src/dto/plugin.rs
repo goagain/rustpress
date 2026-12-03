@@ -103,30 +103,6 @@ pub enum PluginStatus {
     PendingReview,
 }
 
-/// Plugin update analysis result
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct PluginUpdateAnalysis {
-    pub plugin_id: String,
-    pub current_version: String,
-    pub new_version: String,
-    pub status: PluginUpdateStatus,
-    pub new_required_permissions: Vec<String>,
-    pub new_optional_permissions: Vec<String>,
-    pub message: String,
-}
-
-/// Plugin update status
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq)]
-#[serde(rename_all = "snake_case")]
-pub enum PluginUpdateStatus {
-    /// Update can proceed without issues
-    Safe,
-    /// Update requires permission review
-    NeedsReview,
-    /// Update would break security (should not be allowed)
-    SecurityViolation,
-}
-
 /// Approve plugin permissions request
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ApprovePluginPermissionsRequest {

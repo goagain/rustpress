@@ -85,7 +85,7 @@ COPY --from=admin-frontend-builder /app/admin-frontend/dist /app/admin-frontend/
 
 # Create directories for uploads and plugins
 RUN mkdir -p /app/uploads && \
-    mkdir -p /app/installed_plugins && \
+    mkdir -p /app/installed_plugins /app/themes && \
     chown -R appuser:appuser /app
 
 # Switch to non-root user
