@@ -111,17 +111,53 @@ export interface AdminResetPasswordResponse {
 
 export interface AdminPluginListResponse {
   id: number;
+  plugin_id: string;
   name: string;
   description: string | null;
   version: string;
   enabled: boolean;
   status: string; // "enabled", "disabled", "pending_review"
-  config: any;
   manifest: any;
   created_at: string;
   updated_at: string;
   requires_permission_review?: boolean;
   new_permissions?: string[];
+}
+
+/** The readable name of a plugin, if it has one */
+export const pluginTitle = (plugin: AdminPluginListResponse): string =>
+  plugin.manifest?.package?.title || plugin.name;
+
+export interface PluginSetting {
+  name: string;
+  label: string;
+  type: 'text' | 'url' | 'secret' | 'select' | 'checkbox';
+  description: string;
+  required: boolean;
+  default: string;
+  options: string[];
+  /** Always null for secrets */
+  value: string | null;
+  is_set: boolean;
+}
+
+export interface MediaOverview {
+  /** The plugin that stores new files, if one is enabled */
+  store: { plugin_id: string; missing: string[] } | null;
+  /** Files that are only on this server */
+  local: { count: number; bytes: number };
+  external: number;
+}
+
+export interface MediaFailure {
+  name: string;
+  reason: string;
+}
+
+export interface MediaBatch {
+  done: number;
+  failed: MediaFailure[];
+  next: string | null;
 }
 
 export interface AdminPluginUpdateRequest {

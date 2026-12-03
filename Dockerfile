@@ -98,7 +98,6 @@ EXPOSE 3000
 ENV RUST_LOG=info
 ENV DATABASE_URL=postgres://postgres:password@postgres:5432/rustpress
 ENV STORAGE_DIR=/app/uploads
-ENV STORAGE_BASE_URL=http://localhost:3000/uploads
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \

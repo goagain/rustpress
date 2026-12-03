@@ -1,58 +1,35 @@
-//! Image upload controller
-//! 
-//! Handles image upload requests and delegates to storage backend
+//! Uploading files, and serving them under /uploads
 
 use crate::api::error::ApiError;
 use crate::api::post_controller::ExtendedAppState;
-use crate::auth::middleware::find_active_user;
+use crate::auth::middleware::{CurrentUser, find_active_user};
+use crate::media::{self, DirectUpload};
 use crate::repository::{PostRepository, UserRepository};
 use crate::storage::StorageBackend;
 use axum::{
+    Json,
     body::Body,
-    extract::{Extension, Multipart, Path, State},
-    http::StatusCode,
-    response::Json,
+    extract::{Extension, Multipart, Path, Request, State},
+    http::{HeaderValue, StatusCode, header},
+    middleware::Next,
+    response::{IntoResponse, Response},
 };
 use futures::StreamExt;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-/// Largest image in bytes
-pub const MAX_FILE_SIZE: usize = 10 * 1024 * 1024;
+type AppState<PR, UR, SB> = State<Arc<ExtendedAppState<PR, UR, SB>>>;
 
-/// Upload response DTO
 #[derive(Debug, Serialize)]
 pub struct UploadResponse {
     pub url: String,
     pub filename: String,
 }
 
-/// Detect an allowed image format from its magic bytes.
-/// SVG is deliberately excluded because it can contain scripts.
-fn detect_image(data: &[u8]) -> Option<(&'static str, &'static str)> {
-    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some(("png", "image/png"))
-    } else if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some(("jpg", "image/jpeg"))
-    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
-        Some(("gif", "image/gif"))
-    } else if data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" {
-        Some(("webp", "image/webp"))
-    } else if data.len() >= 12 && &data[4..12] == b"ftypavif" {
-        Some(("avif", "image/avif"))
-    } else {
-        None
-    }
-}
-
 /// Keep uploaded files inert even if opened directly. This also covers files
 /// that were stored before uploads were validated.
-pub async fn upload_security_headers(
-    request: axum::extract::Request,
-    next: axum::middleware::Next,
-) -> axum::response::Response {
-    use axum::http::{HeaderValue, header};
-
+pub async fn upload_security_headers(request: Request, next: Next) -> Response {
+    let download = media::is_download(request.uri().path());
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     headers.insert(
@@ -63,67 +40,133 @@ pub async fn upload_security_headers(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("default-src 'none'; sandbox"),
     );
+    if download {
+        headers.insert(
+            header::CONTENT_DISPOSITION,
+            HeaderValue::from_static("attachment"),
+        );
+    }
     response
 }
 
-/// Upload image endpoint
-/// 
-/// Accepts multipart/form-data with an "image" field
-/// Returns the URL where the uploaded image can be accessed
-pub async fn upload_image<PR, UR, SB>(
-    State(state): State<Arc<crate::api::post_controller::ExtendedAppState<PR, UR, SB>>>,
-    Extension(_current_user): Extension<Arc<crate::auth::middleware::CurrentUser>>,
+/// Send visitors to files that a plugin stores outside this server
+pub async fn redirect_external_files(
+    State(db): State<Arc<sea_orm::DatabaseConnection>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let name = request.uri().path().trim_start_matches('/');
+    match media::external_url(&db, name).await {
+        Ok(Some(url)) => (
+            StatusCode::FOUND,
+            [
+                (header::LOCATION, url),
+                (header::CACHE_CONTROL, "public, max-age=3600".to_string()),
+            ],
+        )
+            .into_response(),
+        Ok(None) => next.run(request).await,
+        Err(e) => ApiError::internal(e).into_response(),
+    }
+}
+
+/// Read one form field and store it
+async fn receive<PR: PostRepository, UR: UserRepository, SB: StorageBackend>(
+    state: &ExtendedAppState<PR, UR, SB>,
     mut multipart: Multipart,
-) -> Result<Json<UploadResponse>, StatusCode>
-where
-    PR: crate::repository::PostRepository,
-    UR: crate::repository::UserRepository,
-    SB: StorageBackend,
-{
-    // Find the image field in the multipart data
-    while let Some(field) = multipart.next_field().await.map_err(|_| StatusCode::BAD_REQUEST)? {
-        let field_name = field.name();
-        
-        // Only process fields named "image"
-        if field_name != Some("image") {
+    field_name: &str,
+    max_bytes: usize,
+) -> Result<Json<UploadResponse>, ApiError> {
+    let unreadable = |e: axum::extract::multipart::MultipartError| {
+        ApiError::new(e.status(), e.body_text())
+    };
+    while let Some(field) = multipart.next_field().await.map_err(unreadable)? {
+        if field.name() != Some(field_name) {
             continue;
         }
-
-        let file_name = field
+        let filename = field
             .file_name()
-            .ok_or(StatusCode::BAD_REQUEST)?
+            .ok_or_else(|| ApiError::bad_request("The file has no name"))?
             .to_string();
-        
-        // Read file data
-        let file_data = field
-            .bytes()
-            .await
-            .map_err(|_| StatusCode::BAD_REQUEST)?
-            .to_vec();
-
-        if file_data.len() > MAX_FILE_SIZE {
-            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        let data = field.bytes().await.map_err(unreadable)?;
+        if data.len() > max_bytes {
+            return Err(ApiError::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!("The file is larger than {} MB", max_bytes / 1024 / 1024),
+            ));
         }
-
-        // The client controls the file name and content type, so derive both
-        // from the file contents.
-        let (extension, content_type) =
-            detect_image(&file_data).ok_or(StatusCode::UNSUPPORTED_MEDIA_TYPE)?;
-
-        // Upload to storage backend
-        let url = state.storage
-            .upload_file(
-                file_data,
-                format!("image.{extension}"),
-                content_type.to_string(),
-            )
-            .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-        return Ok(Json(UploadResponse { url, filename: file_name }));
+        let url = media::save(
+            &state.db,
+            &state.plugin_registry,
+            &*state.storage,
+            &filename,
+            data,
+        )
+        .await?;
+        return Ok(Json(UploadResponse { url, filename }));
     }
+    Err(ApiError::bad_request(format!(
+        "Send the file in the form field {field_name:?}"
+    )))
+}
 
-    Err(StatusCode::BAD_REQUEST)
+/// POST /api/upload/image accepts only images, in the form field "image"
+pub async fn upload_image<PR: PostRepository, UR: UserRepository, SB: StorageBackend>(
+    State(state): AppState<PR, UR, SB>,
+    multipart: Multipart,
+) -> Result<Json<UploadResponse>, ApiError> {
+    receive(&state, multipart, "image", media::MAX_IMAGE_BYTES).await
+}
+
+/// POST /api/upload/file accepts all allowed files, in the form field "file"
+pub async fn upload_file<PR: PostRepository, UR: UserRepository, SB: StorageBackend>(
+    State(state): AppState<PR, UR, SB>,
+    multipart: Multipart,
+) -> Result<Json<UploadResponse>, ApiError> {
+    receive(&state, multipart, "file", media::MAX_FILE_BYTES).await
+}
+
+#[derive(Deserialize)]
+pub struct DirectUploadRequest {
+    filename: String,
+    size: u64,
+}
+
+#[derive(Serialize)]
+pub struct DirectUploadResponse {
+    /// Empty if files are stored on this server. Use /api/upload/file then.
+    upload: Option<DirectUpload>,
+}
+
+/// POST /api/upload/direct prepares an upload to the external storage, which does
+/// not pass through this server
+pub async fn start_direct_upload<PR: PostRepository, UR: UserRepository, SB: StorageBackend>(
+    State(state): AppState<PR, UR, SB>,
+    Extension(user): Extension<Arc<CurrentUser>>,
+    Json(request): Json<DirectUploadRequest>,
+) -> Result<Json<DirectUploadResponse>, ApiError> {
+    let upload = media::start_direct(
+        &state.db,
+        &state.plugin_registry,
+        user.id,
+        &request.filename,
+        request.size,
+    )
+    .await?;
+    Ok(Json(DirectUploadResponse { upload }))
+}
+
+/// POST /api/upload/direct/:name publishes the file after it was sent
+pub async fn finish_direct_upload<PR: PostRepository, UR: UserRepository, SB: StorageBackend>(
+    State(state): AppState<PR, UR, SB>,
+    Extension(user): Extension<Arc<CurrentUser>>,
+    Path(name): Path<String>,
+) -> Result<Json<UploadResponse>, ApiError> {
+    let url = media::finish_direct(&state.db, user.id, &name).await?;
+    Ok(Json(UploadResponse {
+        url,
+        filename: name,
+    }))
 }
 
 /// Read a body that should have at most `limit` bytes. Some more are received and
@@ -137,7 +180,7 @@ async fn read_body(body: Body, limit: usize) -> Result<Vec<u8>, ApiError> {
         size += chunk.len();
         if size <= limit {
             data.extend_from_slice(&chunk);
-        } else if size > limit + 2 * MAX_FILE_SIZE {
+        } else if size > limit + 2 * media::MAX_IMAGE_BYTES {
             break;
         }
     }
@@ -172,22 +215,21 @@ pub async fn upload_with_ticket<PR: PostRepository, UR: UserRepository, SB: Stor
         ));
     };
 
-    let data = read_body(body, MAX_FILE_SIZE).await?;
-    let (extension, content_type) = detect_image(&data).ok_or_else(|| {
-        ApiError::new(
+    let data = read_body(body, media::MAX_IMAGE_BYTES).await?;
+    if media::detect_image(&data).is_none() {
+        return Err(ApiError::new(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "The file is not a PNG, JPEG, GIF, WebP or AVIF image",
-        )
-    })?;
-    let url = state
-        .storage
-        .upload_file(
-            data,
-            format!("image.{extension}"),
-            content_type.to_string(),
-        )
-        .await
-        .map_err(ApiError::internal)?;
+        ));
+    }
+    let url = media::save(
+        &state.db,
+        &state.plugin_registry,
+        &*state.storage,
+        "image",
+        data.into(),
+    )
+    .await?;
     tracing::info!("{} uploaded {url}", user.username);
     Ok(Json(serde_json::json!({ "url": url })))
 }
@@ -202,19 +244,5 @@ mod tests {
         assert_eq!(read(10, 10).await.unwrap().len(), 10);
         assert!(read(11, 10).await.is_err());
         assert!(read(0, 0).await.unwrap().is_empty());
-    }
-
-    #[test]
-    fn accepts_images_by_content() {
-        assert_eq!(detect_image(b"\x89PNG\r\n\x1a\n....").unwrap().0, "png");
-        assert_eq!(detect_image(&[0xFF, 0xD8, 0xFF, 0xE0]).unwrap().0, "jpg");
-        assert_eq!(detect_image(b"RIFF\0\0\0\0WEBPVP8 ").unwrap().0, "webp");
-    }
-
-    #[test]
-    fn rejects_html_svg_and_empty_files() {
-        assert!(detect_image(b"<html><script>alert(1)</script>").is_none());
-        assert!(detect_image(b"<svg xmlns='http://www.w3.org/2000/svg'/>").is_none());
-        assert!(detect_image(b"").is_none());
     }
 }

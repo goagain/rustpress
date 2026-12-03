@@ -15,3 +15,15 @@ interface action-ai-token-used {
 
     handle: func(usage: borrow<token-usage>);
 }
+
+/// Called to store files outside this server: for new uploads, to move existing
+/// files, and to find their current public address. Set where to send the file
+/// and where it can be read, or return an error for the person who uploads it.
+/// Both addresses must be on servers from the plugin's settings of the type
+/// "url", or their subdomains. Only one plugin is called, and only if all of its
+/// required settings have a value. Requires "media:store". Since 1.1.
+interface store-media {
+    use media.{media-upload};
+
+    handle: func(upload: borrow<media-upload>) -> result<_, string>;
+}

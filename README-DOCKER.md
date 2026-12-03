@@ -46,7 +46,6 @@ docker-compose logs -f postgres
 | `JWT_SECRET` | ✅ | - | JWT signing secret, at least 32 characters. Docker Compose requires it; otherwise a random one is used until restart |
 | `ROOT_PASSWORD` | ❌ | - | Root password for first startup, at least 12 characters (generated and printed once if not set) |
 | `STORAGE_DIR` | ❌ | `/app/uploads` | Directory for uploaded files |
-| `STORAGE_BASE_URL` | ❌ | `http://localhost:3000/uploads` | Base URL for accessing uploaded files |
 | `RUST_LOG` | ❌ | `info` | Log level (trace, debug, info, warn, error) |
 | `METRICS_USERNAME` | ❌ | - | Username for Prometheus metrics basic authentication |
 | `METRICS_PASSWORD` | ❌ | - | Password for Prometheus metrics basic authentication |

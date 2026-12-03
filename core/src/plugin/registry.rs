@@ -3,9 +3,13 @@
 use crate::ai::AiService;
 use crate::dto::CreatePostRequest;
 use crate::plugin::engine::{CALL_TIMEOUT, CompiledPlugin, PluginEngine};
-use crate::plugin::exports::rustpress::plugin::{action_ai_token_used, filter_post_published};
+use crate::media::MediaUpload;
+use crate::plugin::exports::rustpress::plugin::{
+    action_ai_token_used, filter_post_published, store_media,
+};
 use crate::plugin::hook_registry::HookRegistry;
 use crate::plugin::loaded_plugin::LoadedPlugin;
+use crate::plugin::settings::PluginSettings;
 use crate::plugin::{PluginHostState, TokenUsage};
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter};
 use std::collections::{HashMap, HashSet};
@@ -150,6 +154,10 @@ impl PluginRegistry {
             registered_hooks: registered_hooks.clone(),
             component,
             granted_permissions,
+            settings: Arc::new(PluginSettings::new(
+                &manifest.settings,
+                plugin_model.config.as_ref(),
+            )),
         };
 
         Ok(loaded_plugin)
@@ -702,6 +710,7 @@ impl PluginRegistry {
             plugin.plugin_id.clone(),
             hook.to_string(),
             plugin.granted_permissions.clone(),
+            plugin.settings.clone(),
             self.db.clone(),
             self,
             self.ai_service.clone(),
@@ -736,6 +745,58 @@ impl PluginRegistry {
                 .map_err(|e| e.context(format!("Plugin {} failed in {HOOK}", plugin.plugin_id)))?;
         }
         Ok(post)
+    }
+
+    /// The plugin that stores uploaded files, if one is enabled
+    pub async fn media_store(&self) -> Option<LoadedPlugin> {
+        let plugins = self.get_plugins_for_hook("store_media").await;
+        // Always the same one, also after a restart
+        plugins
+            .into_iter()
+            .min_by(|a, b| a.plugin_id.cmp(&b.plugin_id))
+    }
+
+    /// The plugin that stores uploaded files, if its settings are complete
+    pub async fn ready_media_store(&self) -> Option<LoadedPlugin> {
+        let plugin = self.media_store().await;
+        plugin.filter(|p| p.settings.missing().is_empty())
+    }
+
+    /// Ask a plugin where to store a file
+    pub async fn store_media(
+        &self,
+        plugin: &LoadedPlugin,
+        upload: MediaUpload,
+    ) -> anyhow::Result<MediaUpload> {
+        const HOOK: &str = "store_media";
+        let call = async {
+            let (mut store, instance) = self.instantiate(plugin, HOOK).await?;
+            let guest =
+                store_media::GuestIndices::new(&plugin.component)?.load(&mut store, &instance)?;
+            let upload = store.data_mut().table.push(upload)?;
+            let result = guest
+                .call_handle(&mut store, Resource::new_borrow(upload.rep()))
+                .await?;
+            anyhow::Ok(result.map(|()| store.data_mut().table.delete(upload)))
+        };
+        match with_timeout(call).await {
+            Ok(Ok(upload)) => Ok(upload?),
+            Ok(Err(reason)) => Err(anyhow::Error::msg(reason)),
+            Err(e) => {
+                tracing::error!("Plugin {} failed in {HOOK}: {e:#}", plugin.plugin_id);
+                anyhow::bail!("The plugin {} crashed", plugin.plugin_id)
+            }
+        }
+    }
+
+    /// Use changed settings from now on
+    pub async fn apply_settings(&self, plugin_id: &str, settings: PluginSettings) {
+        let settings = Arc::new(settings);
+        for loaded in self.plugins.write().await.values_mut() {
+            if loaded.plugin_id == plugin_id {
+                loaded.settings = settings.clone();
+            }
+        }
     }
 
     /// Tell plugins about a completed AI call. Failures are only logged.
@@ -808,10 +869,10 @@ mod tests {
 
     /// Plugins compiled against past versions of the plugin API. Every one of
     /// them must keep working: see core/plugin-api-tests/README.md.
-    const FIXTURES: &[(&str, &[u8])] = &[(
-        "1.0",
-        include_bytes!("../../plugin-api-tests/1.0.wasm"),
-    )];
+    const FIXTURES: &[(&str, &[u8])] = &[
+        ("1.0", include_bytes!("../../plugin-api-tests/1.0.wasm")),
+        ("1.1", include_bytes!("../../plugin-api-tests/1.1.wasm")),
+    ];
 
     fn manifest(id: &str, api: &str, hooks: &str) -> crate::dto::plugin::PluginManifest {
         toml::from_str(&format!(
@@ -841,6 +902,7 @@ mod tests {
                 granted_permissions: ["post:write", "ai:usage", "ai:chat"]
                     .map(String::from)
                     .into(),
+                settings: Arc::default(),
             })
             .await
             .unwrap();
@@ -904,6 +966,48 @@ mod tests {
             let family = families.iter().find(|f| f.get_name() == name);
             let value = family.unwrap().get_metric()[0].get_counter().get_value();
             assert_eq!(value, 14.0, "API {api}");
+        }
+    }
+
+    #[tokio::test]
+    async fn plugins_can_store_media() {
+        use crate::plugin::settings::{PluginSettings, SettingDefinition};
+
+        let definitions: Vec<SettingDefinition> = serde_json::from_value(serde_json::json!([
+            { "name": "server", "label": "Server", "type": "url", "required": true },
+        ]))
+        .unwrap();
+        for (api, wasm) in FIXTURES.iter().filter(|(api, _)| *api != "1.0") {
+            let registry = registry_with("fixture.media", api, wasm).await;
+            let hook = "store_media".to_string();
+            let mut plugin = registry.get_plugin("fixture.media", "1.0.0").await.unwrap();
+            plugin.registered_hooks = vec![hook];
+            registry.unregister_plugin("fixture.media").await.unwrap();
+            registry.register_plugin(&plugin).await.unwrap();
+            assert!(registry.media_store().await.is_none(), "permission is needed");
+
+            registry.unregister_plugin("fixture.media").await.unwrap();
+            plugin.granted_permissions.insert("media:store".to_string());
+            plugin.settings = Arc::new(PluginSettings::new(&definitions, None));
+            registry.register_plugin(&plugin).await.unwrap();
+            assert!(registry.media_store().await.is_some());
+            assert!(registry.ready_media_store().await.is_none(), "no server yet");
+
+            let values = serde_json::json!({ "server": "https://s3.example" });
+            registry
+                .apply_settings("fixture.media", PluginSettings::new(&definitions, Some(&values)))
+                .await;
+            let plugin = registry.ready_media_store().await.unwrap();
+            let upload = MediaUpload {
+                name: "a.png".to_string(),
+                content_type: "image/png".to_string(),
+                size: 7,
+                ..Default::default()
+            };
+            let upload = registry.store_media(&plugin, upload).await.unwrap();
+            assert_eq!(upload.url, "https://s3.example/put/a.png?7", "API {api}");
+            assert_eq!(upload.headers["X-Type"], "image/png");
+            assert_eq!(upload.public_url, "https://s3.example/a.png");
         }
     }
 

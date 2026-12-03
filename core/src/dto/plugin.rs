@@ -14,6 +14,9 @@ pub struct PluginManifest {
     /// Content types that exist while the plugin is enabled
     #[serde(default)]
     pub content_types: Vec<crate::content::ContentType>,
+    /// Filled in by the administrator
+    #[serde(default)]
+    pub settings: Vec<crate::plugin::settings::SettingDefinition>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,8 +36,11 @@ pub struct PluginConfig {
 pub struct PackageInfo {
     /// Unique plugin identifier (e.g., "com.rui.editor")
     pub id: String,
-    /// Human-readable plugin name
+    /// Name of the crate
     pub name: String,
+    /// Name for people
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     /// Plugin version
     pub version: String,
     /// Plugin description

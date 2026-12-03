@@ -7,11 +7,11 @@
 use crate::api::error::ApiError;
 use crate::api::oauth_controller::site_origin;
 use crate::api::post_controller::{ExtendedAppState, create_post, delete_post, update_post};
-use crate::api::upload_controller::MAX_FILE_SIZE;
 use crate::auth::api_token::{self, Scope};
 use crate::auth::middleware::{CurrentUser, bearer_token};
 use crate::content::{self, ContentType};
 use crate::dto::{CreatePostRequest, Post, SaveDraftRequest, UpdatePostRequest};
+use crate::media::MAX_IMAGE_BYTES;
 use crate::repository::{PostRepository, UserRepository};
 use crate::storage::StorageBackend;
 use crate::theme::view::entry_url;
@@ -774,7 +774,7 @@ impl<PR: PostRepository, UR: UserRepository, SB: StorageBackend> Site<PR, UR, SB
             "upload_url": url,
             "example": format!("curl --upload-file image.png {url}"),
             "formats": ["PNG", "JPEG", "GIF", "WebP", "AVIF"],
-            "max_bytes": MAX_FILE_SIZE,
+            "max_bytes": MAX_IMAGE_BYTES,
             "expires_in_seconds": upload_ticket::LIFETIME.as_secs(),
             "uses": 1,
         }))

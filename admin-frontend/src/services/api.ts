@@ -14,6 +14,9 @@ import type {
   ContentType,
   InstallOutcome,
   MarketplaceListing,
+  MediaBatch,
+  MediaOverview,
+  PluginSetting,
   ThemeInfo,
   AccessOverview,
   AuthorizationInfo,
@@ -341,6 +344,69 @@ export const api = {
     if (!response.ok) {
       throw new Error(await errorMessage(response, 'Failed to upload plugin'));
     }
+  },
+
+  async getPluginSettings(pluginId: string): Promise<PluginSetting[]> {
+    const response = await authenticatedFetch(
+      `${API_BASE_URL}/admin/plugins/${encodeURIComponent(pluginId)}/settings`
+    );
+    if (!response.ok) {
+      throw new Error(await errorMessage(response, 'Failed to load the settings'));
+    }
+    return response.json();
+  },
+
+  // Settings that are not mentioned stay the same, and an empty text removes a value
+  async updatePluginSettings(
+    pluginId: string,
+    changes: Record<string, string>
+  ): Promise<PluginSetting[]> {
+    const response = await authenticatedFetch(
+      `${API_BASE_URL}/admin/plugins/${encodeURIComponent(pluginId)}/settings`,
+      { method: 'PUT', body: JSON.stringify(changes) }
+    );
+    if (!response.ok) {
+      throw new Error(await errorMessage(response, 'Failed to save the settings'));
+    }
+    return response.json();
+  },
+
+  async getMedia(): Promise<MediaOverview> {
+    const response = await authenticatedFetch(`${API_BASE_URL}/admin/media`);
+    if (!response.ok) {
+      throw new Error(await errorMessage(response, 'Failed to load the media storage'));
+    }
+    return response.json();
+  },
+
+  async testMediaStore(): Promise<string> {
+    const response = await authenticatedFetch(`${API_BASE_URL}/admin/media/test`, { method: 'POST' });
+    if (!response.ok) {
+      throw new Error(await errorMessage(response, 'The test failed'));
+    }
+    return (await response.json()).url;
+  },
+
+  async moveMedia(after?: string): Promise<MediaBatch> {
+    const response = await authenticatedFetch(`${API_BASE_URL}/admin/media/move`, {
+      method: 'POST',
+      body: JSON.stringify({ after }),
+    });
+    if (!response.ok) {
+      throw new Error(await errorMessage(response, 'Failed to move the files'));
+    }
+    return response.json();
+  },
+
+  async updateMediaAddresses(after?: string): Promise<MediaBatch> {
+    const response = await authenticatedFetch(`${API_BASE_URL}/admin/media/addresses`, {
+      method: 'POST',
+      body: JSON.stringify({ after }),
+    });
+    if (!response.ok) {
+      throw new Error(await errorMessage(response, 'Failed to update the addresses'));
+    }
+    return response.json();
   },
 
   async getMarketplace(): Promise<MarketplaceListing[]> {

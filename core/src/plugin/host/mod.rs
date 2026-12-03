@@ -2,9 +2,11 @@
 
 pub mod ai;
 pub mod logger;
+pub mod media;
 pub mod metrics;
 pub mod permissions;
 pub mod posts;
+pub mod settings;
 
 use crate::plugin::PluginHostState;
 use crate::plugin::rustpress::plugin::types::{Error, Host};

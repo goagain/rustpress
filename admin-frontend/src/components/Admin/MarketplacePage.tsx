@@ -9,6 +9,7 @@ const PERMISSIONS: Record<string, string> = {
   'ai:chat': 'Send requests to your AI provider, which can cost money',
   'ai:list_models': 'List the models of your AI provider',
   'ai:usage': 'See which plugins use AI and how many tokens',
+  'media:store': 'Decide where uploaded files are stored',
 };
 
 const OUTCOMES: Record<InstallOutcome, Record<MarketplaceListing['kind'], string>> = {

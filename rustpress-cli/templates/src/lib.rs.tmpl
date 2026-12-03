@@ -5,8 +5,8 @@ wit_bindgen::generate!({
         package example:{{wit_name}};
 
         world plugin {
-            include rustpress:plugin/imports@1.0.0;
-            export rustpress:plugin/filter-post-published@1.0.0;
+            include rustpress:plugin/imports@1.1.0;
+            export rustpress:plugin/filter-post-published@1.1.0;
         }
     "#,
     world: "example:{{wit_name}}/plugin",

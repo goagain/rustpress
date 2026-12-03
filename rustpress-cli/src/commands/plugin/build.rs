@@ -231,6 +231,11 @@ fn generate_manifest(cargo_toml: &str, api_version: &str) -> Result<(String, Str
             manifest.insert("content_types".to_string(), content_types.clone());
         }
 
+        // So are settings
+        if let Some(settings) = metadata.get("settings") {
+            manifest.insert("settings".to_string(), settings.clone());
+        }
+
         // Permissions
         if let Some(permissions) = metadata.get("permissions").and_then(|p| p.as_table()) {
             let mut perms_table = toml::value::Table::new();

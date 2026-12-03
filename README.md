@@ -25,8 +25,8 @@ We are currently implementing the fundamental CMS features:
   - User profile management
 
 - **Media Management**
-  - Image upload and storage
-  - Flexible storage backend (currently local filesystem, extensible to S3)
+  - Upload of images, documents, audio, video and archives
+  - Storage on the server, or in S3 and compatible services with a plugin
 
 - **Admin Panel**
   - Settings management
@@ -120,6 +120,12 @@ Field types are `text`, `textarea`, `url`, `image`, `number`, `boolean`, `date`,
 
 The React app in `frontend` is only for writing: sign in at `/write`. Set **Site URL** under Admin > Settings to enable the RSS feed (`/feed.xml`), the sitemap and canonical links.
 
+## 🖼️ Media
+
+Uploaded files are stored on the server. The plugin [S3 Storage](plugin_samples/s3) stores them in Amazon S3, Cloudflare R2 or another compatible service instead, and the browser sends them there directly. **Admin > Media** tests the connection, moves existing files, and switches to another CDN. Entries always use `/uploads/<name>`, so they never have to be edited for this.
+
+HTML, SVG and other files that can contain scripts cannot be uploaded.
+
 ## 🔑 Publishing with the API
 
 Scripts and other apps can publish entries with a token that has only the permissions you choose. Create tokens and connect apps with OAuth under **Admin > Settings > API access**. AI assistants can manage the content through the built-in MCP server at `/mcp`. See [API.md](API.md).
@@ -187,6 +193,7 @@ Plugins use a two-tier permission system:
 | `ai:chat` | Sending AI requests |
 | `ai:list_models` | Listing AI models |
 | `ai:usage` | Receiving the token usage of all plugins |
+| `media:store` | Deciding where uploaded files are stored |
 
 ### Permission Inflation Detection
 
@@ -233,7 +240,7 @@ Only after explicit approval does the plugin become active with the new permissi
 
 ### Hook System
 
-> Hooks are permission-checked. A package that registers an unknown hook, or a hook whose permission it does not declare, is rejected on upload. Only `filter_post_published` and `action_ai_token_used` are currently fired by the host.
+> Hooks are permission-checked. A package that registers an unknown hook, or a hook whose permission it does not declare, is rejected on upload. The table lists all hooks that the server calls.
 
 Filters run before something happens and can change it. Actions are notifications.
 
@@ -241,6 +248,7 @@ Filters run before something happens and can change it. Actions are notification
 |---|---|---|
 | `filter_post_published` | `post:write` | Before a new entry of any content type is saved, but not when one is edited. An error stops it from being published and is shown to the author |
 | `action_ai_token_used` | `ai:usage` | After any plugin uses AI |
+| `store_media` | `media:store` | When a file is uploaded or moved. The plugin returns where to send it and where it can be read. Needs plugin API 1.1 |
 
 ### Security Gatekeeper System
 
@@ -289,6 +297,8 @@ export!(Plugin);
 ```
 
 Plugins built for 1.0 keep working on every 1.x server. This holds because 1.x releases only add functions, every hook is optional, and data is passed as resources with methods rather than records. The rules are in [`wit/world.wit`](wit/world.wit), and `cargo test` checks them by loading [plugins compiled for past versions](core/plugin-api-tests).
+
+Version 1.1 added settings and the hook `store_media`.
 
 A plugin that needs a newer API than the server provides is refused on upload, with a message asking to update RustPress.
 
@@ -395,7 +405,16 @@ hooks = ["action_post_published", "filter_post_content"]
 [package.metadata.rustpress.permissions]
 required = ["post:read"]
 optional = ["ai:summary", "upload:write"]
+
+# Settings that the administrator fills in under Admin > Plugins (API 1.1)
+[[package.metadata.rustpress.settings]]
+name = "api_key"
+label = "API key"
+type = "secret"
+required = true
 ```
+
+Settings have the type `text`, `url`, `secret`, `select` or `checkbox`. Plugins read them with `settings::get("api_key")`. A secret is never sent to the browser again.
 
 #### Example Plugin Structure
 
@@ -541,7 +560,6 @@ match host_api.ai_chat(messages) {
    JWT_SECRET=<output of: openssl rand -hex 32>
    ROOT_PASSWORD=<at least 12 characters>
    STORAGE_DIR=uploads
-   STORAGE_BASE_URL=http://localhost:3000/uploads
    RUST_LOG=info
    METRICS_USERNAME=admin
    METRICS_PASSWORD=metrics_password
@@ -555,7 +573,6 @@ match host_api.ai_chat(messages) {
    | `JWT_SECRET` | ✅ | - | JWT signing secret, at least 32 characters. Docker Compose requires it; otherwise a random one is used until restart |
    | `ROOT_PASSWORD` | ❌ | - | Root password for first startup, at least 12 characters (generated and printed once if not set) |
    | `STORAGE_DIR` | ❌ | `uploads` | Directory for uploaded files |
-   | `STORAGE_BASE_URL` | ❌ | `http://localhost:3000/uploads` | Base URL for accessing uploaded files |
    | `RUST_LOG` | ❌ | `info` | Log level (trace, debug, info, warn, error) |
    | `METRICS_USERNAME` | ❌ | - | Username for Prometheus metrics basic authentication |
    | `METRICS_PASSWORD` | ❌ | - | Password for Prometheus metrics basic authentication |

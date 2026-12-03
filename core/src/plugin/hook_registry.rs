@@ -43,6 +43,16 @@ impl HookRegistry {
             },
         );
 
+        // === Media Hooks ===
+        map.insert(
+            "store_media".into(),
+            HookDef {
+                name: "store_media",
+                required_perm: Some("media:store"),
+                description: "Called to store files outside this server",
+            },
+        );
+
         // To add a hook, add an interface to wit/hooks.wit, export it from the
         // plugin-host world, and call it from PluginRegistry.
 

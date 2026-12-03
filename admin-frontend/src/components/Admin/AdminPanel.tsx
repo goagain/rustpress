@@ -13,6 +13,7 @@ export function AdminPanel({ children }: AdminPanelProps) {
     { id: 'users', label: 'Users', path: '/users' },
     { id: 'posts', label: 'Content', path: '/posts' },
     { id: 'content-types', label: 'Content types', path: '/content-types' },
+    { id: 'media', label: 'Media', path: '/media' },
     { id: 'plugins', label: 'Plugins', path: '/plugins' },
     { id: 'themes', label: 'Themes', path: '/themes' },
     { id: 'marketplace', label: 'Marketplace', path: '/marketplace' },
@@ -27,11 +28,13 @@ export function AdminPanel({ children }: AdminPanelProps) {
 
   const getActiveTab = () => {
     const path = location.pathname;
+    // First, because plugins have settings too
+    if (path.includes('/plugins')) return 'plugins';
     if (path.includes('/settings')) return 'settings';
     if (path.includes('/users')) return 'users';
     if (path.includes('/posts')) return 'posts';
     if (path.includes('/content-types')) return 'content-types';
-    if (path.includes('/plugins')) return 'plugins';
+    if (path.includes('/media')) return 'media';
     if (path.includes('/themes')) return 'themes';
     if (path.includes('/marketplace')) return 'marketplace';
     return 'settings';

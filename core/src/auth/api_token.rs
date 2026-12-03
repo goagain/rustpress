@@ -46,7 +46,7 @@ impl Scope {
         match self {
             Scope::PostsWrite => "Publish posts and other entries, and edit existing ones",
             Scope::PostsDelete => "Delete posts and other entries",
-            Scope::MediaWrite => "Upload images",
+            Scope::MediaWrite => "Upload images and other files",
         }
     }
 }

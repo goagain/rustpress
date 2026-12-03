@@ -56,7 +56,6 @@ pub async fn get_all_plugins<
             version: plugin.version,
             enabled: plugin.enabled,
             status: plugin.status,
-            config: plugin.config,
             manifest: plugin.manifest,
             created_at: plugin.created_at.into(),
             updated_at: plugin.updated_at.into(),
@@ -167,9 +166,6 @@ pub async fn update_plugin<
             }
         }
     }
-    if let Some(config) = &payload.config {
-        plugin.config = Set(Some(config.clone()));
-    }
 
     let updated = plugin
         .update(&*db)
@@ -211,7 +207,6 @@ pub async fn update_plugin<
         version: updated.version,
         enabled: updated.enabled,
         status: updated.status,
-        config: updated.config,
         manifest: updated.manifest,
         created_at: updated.created_at.into(),
         updated_at: updated.updated_at.into(),
@@ -453,6 +448,7 @@ fn get_permission_description(permission: &str) -> Option<String> {
         "ai:usage" => Some("See which plugins use AI and how many tokens".to_string()),
         "ai:list_models" => Some("List available AI models".to_string()),
         "ai:chat" => Some("Access to AI chat completion APIs".to_string()),
+        "media:store" => Some("Decide where uploaded files are stored".to_string()),
         _ => None,
     }
 }

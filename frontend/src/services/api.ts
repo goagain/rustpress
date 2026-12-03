@@ -97,6 +97,34 @@ const authenticatedFetch = async (
   return response;
 };
 
+// Largest file that can be sent through the server
+const MAX_SERVER_BYTES = 50 * 1024 * 1024;
+
+const uploadError = async (response: Response): Promise<string> => {
+  const data = await response.json().catch(() => null);
+  return data?.message || 'The file could not be uploaded';
+};
+
+// Send a file to another server. Unlike fetch, this can report the progress.
+const send = (
+  method: string,
+  url: string,
+  headers: Record<string, string>,
+  file: File,
+  onProgress?: (progress: number) => void
+): Promise<boolean> =>
+  new Promise((resolve) => {
+    const request = new XMLHttpRequest();
+    request.open(method, url);
+    for (const [name, value] of Object.entries(headers)) {
+      request.setRequestHeader(name, value);
+    }
+    request.upload.onprogress = (e) => onProgress?.(e.loaded / e.total);
+    request.onload = () => resolve(request.status >= 200 && request.status < 300);
+    request.onerror = () => resolve(false);
+    request.send(file);
+  });
+
 // API methods
 export const api = {
   // Authentication related
@@ -196,29 +224,51 @@ export const api = {
     };
   },
 
-  async uploadImage(file: File): Promise<{ url: string; filename: string }> {
-    const formData = new FormData();
-    formData.append('image', file);
-
-    const token = getAccessToken();
-    const headers: HeadersInit = {};
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-
-    const response = await fetch(`${API_BASE_URL}/upload/image`, {
+  // Returns the address to use in entries. `onProgress` gets a number from 0 to 1.
+  async uploadFile(file: File, onProgress?: (progress: number) => void): Promise<string> {
+    const start = await authenticatedFetch(`${API_BASE_URL}/upload/direct`, {
       method: 'POST',
-      body: formData,
-      // Don't set Content-Type header, browser will set it with boundary for multipart/form-data
-      headers,
+      body: JSON.stringify({ filename: file.name, size: file.size }),
     });
+    if (!start.ok) {
+      throw new Error(await uploadError(start));
+    }
+    const { upload } = await start.json();
+    let problem = '';
 
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.message || 'Failed to upload image');
+    // The browser sends the file to the external storage, if there is one
+    if (upload) {
+      if (await send(upload.method, upload.url, upload.headers, file, onProgress)) {
+        const finish = await authenticatedFetch(
+          `${API_BASE_URL}/upload/direct/${encodeURIComponent(upload.name)}`,
+          { method: 'POST' }
+        );
+        if (finish.ok) {
+          return (await finish.json()).url;
+        }
+        problem = await uploadError(finish);
+      } else {
+        problem =
+          'The external storage did not accept the file from the browser. Check the CORS rules of the bucket.';
+      }
+    }
+    if (file.size > MAX_SERVER_BYTES) {
+      throw new Error(problem || 'The file is larger than 50 MB');
     }
 
-    return response.json();
+    // Through this server, which can also store it externally
+    const body = new FormData();
+    body.append('file', file);
+    const token = getAccessToken();
+    const response = await fetch(`${API_BASE_URL}/upload/file`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body,
+    });
+    if (!response.ok) {
+      throw new Error(await uploadError(response));
+    }
+    return (await response.json()).url;
   },
 
   // Post version management

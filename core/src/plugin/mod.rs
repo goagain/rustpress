@@ -8,6 +8,7 @@ pub mod hook_registry;
 pub mod host;
 pub mod loaded_plugin;
 pub mod registry;
+pub mod settings;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -29,11 +30,12 @@ wasmtime::component::bindgen!({
         "rustpress:plugin/ai/chat-request": crate::dto::ChatCompletionRequest,
         "rustpress:plugin/ai/chat-response": crate::dto::ChatCompletionResponse,
         "rustpress:plugin/ai/token-usage": TokenUsage,
+        "rustpress:plugin/media/media-upload": crate::media::MediaUpload,
     },
 });
 
 /// Plugin API provided by this server. Must match the version in `wit/world.wit`.
-pub const API_VERSION: (u32, u32) = (1, 0);
+pub const API_VERSION: (u32, u32) = (1, 1);
 
 /// Maximum size of a plugin's linear memory.
 const MAX_MEMORY_BYTES: usize = 64 * 1024 * 1024;
@@ -60,6 +62,7 @@ pub struct PluginHostState {
     table: ResourceTable,
     plugin_id: String,
     granted_permissions: HashSet<String>,
+    settings: Arc<settings::PluginSettings>,
     db: Arc<sea_orm::DatabaseConnection>,
     plugin_registry: Arc<PluginRegistry>,
     ai_service: Option<Arc<AiService>>,
@@ -71,6 +74,7 @@ impl PluginHostState {
         plugin_id: String,
         hook: String,
         granted_permissions: HashSet<String>,
+        settings: Arc<settings::PluginSettings>,
         db: Arc<sea_orm::DatabaseConnection>,
         plugin_registry: &PluginRegistry,
         ai_service: Option<Arc<AiService>>,
@@ -88,6 +92,7 @@ impl PluginHostState {
             table,
             plugin_id,
             granted_permissions,
+            settings,
             db,
             plugin_registry: Arc::new(plugin_registry.clone()),
             ai_service,

@@ -8,7 +8,9 @@ import { OpenAISettingsPage } from './components/Admin/Settings/OpenAISettingsPa
 import { UsersPage } from './components/Admin/UsersPage';
 import { PostsPage } from './components/Admin/PostsPage';
 import { ContentTypesPage } from './components/Admin/ContentTypesPage';
+import { MediaPage } from './components/Admin/MediaPage';
 import { PluginsPage } from './components/Admin/PluginsPage';
+import { PluginSettingsPage } from './components/Admin/PluginSettingsPage';
 import { ThemesPage } from './components/Admin/ThemesPage';
 import { MarketplacePage } from './components/Admin/MarketplacePage';
 import './index.css';
@@ -36,7 +38,9 @@ root.render(
         <Route path="users" element={<UsersPage />} />
         <Route path="posts" element={<PostsPage />} />
         <Route path="content-types" element={<ContentTypesPage />} />
+        <Route path="media" element={<MediaPage />} />
         <Route path="plugins" element={<PluginsPage />} />
+        <Route path="plugins/:id/settings" element={<PluginSettingsPage />} />
         <Route path="themes" element={<ThemesPage />} />
         <Route path="marketplace" element={<MarketplacePage />} />
       </Route>
