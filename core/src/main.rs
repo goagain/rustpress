@@ -11,6 +11,7 @@ mod content;
 mod dto;
 mod entity;
 mod marketplace;
+mod media;
 mod metrics;
 mod metrics_middleware;
 mod plugin;
@@ -126,15 +127,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     tracing::info!("✅ Plugin system initialized");
 
-    // Initialize storage backend (local filesystem for now, can be switched to S3 later)
+    // Initialize the local storage. Plugins can store files elsewhere, see media.rs
     let storage_dir = std::env::var("STORAGE_DIR").unwrap_or_else(|_| "uploads".to_string());
-    let storage_base_url = std::env::var("STORAGE_BASE_URL")
-        .unwrap_or_else(|_| "http://localhost:3000/uploads".to_string());
-
-    let storage = Arc::new(crate::storage::LocalStorage::new(
-        &storage_dir,
-        storage_base_url.clone(),
-    ));
+    let storage = Arc::new(crate::storage::LocalStorage::new(&storage_dir));
 
     // Ensure storage directory exists
     storage
@@ -144,7 +139,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     tracing::info!("✅ Storage initialized");
     tracing::info!("   Directory: {}", storage_dir);
-    tracing::info!("   Base URL: {}", storage_base_url);
 
     // Create routes (API Controller layer)
     let app = create_router(app_state, storage, db, plugin_registry);

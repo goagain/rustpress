@@ -12,6 +12,7 @@ mod m20260106_000008_add_plugin_id;
 mod m20260107_000009_add_granted_permissions;
 mod m20261203_000011_add_content_types;
 mod m20261203_000012_add_api_access;
+mod m20261203_000013_add_media_files;
 
 pub fn migration_list() -> Vec<Box<dyn MigrationTrait + 'static>> {
     vec![
@@ -27,5 +28,6 @@ pub fn migration_list() -> Vec<Box<dyn MigrationTrait + 'static>> {
         Box::new(m20260105_000010_add_description_to_post_drafts::Migration),
         Box::new(m20261203_000011_add_content_types::Migration),
         Box::new(m20261203_000012_add_api_access::Migration),
+        Box::new(m20261203_000013_add_media_files::Migration),
     ]
 }

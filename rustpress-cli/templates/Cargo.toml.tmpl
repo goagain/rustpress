@@ -26,6 +26,7 @@ package-id = "com.example.{{plugin_name}}"
 # Hooks this plugin handles. Each must also be exported from the world in src/lib.rs.
 #   filter_post_published   needs "post:write"
 #   action_ai_token_used    needs "ai:usage"
+#   store_media             needs "media:store"
 hooks = ["filter_post_published"]
 
 # Content types that exist while the plugin is enabled. Field types: text,
@@ -37,8 +38,17 @@ hooks = ["filter_post_published"]
 # slug = "events"
 # fields = [{ name = "starts_on", label = "Date", type = "date", required = true }]
 
+# Settings that the administrator fills in. Read them with settings::get. Types:
+# text, url, secret, select, checkbox
+# [[package.metadata.rustpress.settings]]
+# name = "greeting"
+# label = "Greeting"
+# type = "text"
+# default = "Hello"
+
 [package.metadata.rustpress.permissions]
-# Available: post:write, post:list_category, ai:chat, ai:list_models, ai:usage
+# Available: post:write, post:list_category, ai:chat, ai:list_models, ai:usage,
+# media:store
 # Granted when the plugin is enabled
 required = ["post:write"]
 # Granted only if the administrator approves. Check with permissions::granted.

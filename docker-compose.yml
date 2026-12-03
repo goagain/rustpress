@@ -29,7 +29,6 @@ services:
     environment:
       DATABASE_URL: postgres://postgres:password@postgres:5432/rustpress
       STORAGE_DIR: /app/uploads
-      STORAGE_BASE_URL: http://localhost:3000/uploads
       RUST_LOG: info
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (openssl rand -hex 32)}
       ROOT_PASSWORD: ${ROOT_PASSWORD:-}

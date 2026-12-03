@@ -11,11 +11,14 @@ use crate::api::upload_controller::*;
 use crate::api::user_controller::*;
 use crate::auth::api_token::{Scope, require_scope};
 use crate::auth::middleware::{admin_middleware, auth_middleware};
+use crate::media::MAX_FILE_BYTES;
 use crate::repository::{PostRepository, UserRepository};
 use crate::storage::StorageBackend;
 #[allow(unused_imports)] // post, put, delete, patch are used via method chaining
 use axum::{
-    Router, middleware,
+    Router,
+    extract::DefaultBodyLimit,
+    middleware,
     routing::{delete, get, patch, post, put},
 };
 use std::sync::Arc;
@@ -102,9 +105,23 @@ pub fn create_router<
                 .route_layer(scope(Scope::PostsDelete)),
         )
         .merge(
-            // POST /api/upload/image - Upload image
+            // POST /api/upload/image        - Upload image
+            // POST /api/upload/file         - Upload image or other file
+            // POST /api/upload/direct       - Prepare an upload to the external storage
+            // POST /api/upload/direct/:name - Publish it when it is complete
             Router::new()
                 .route("/api/upload/image", post(upload_image::<PR, UR, SB>))
+                .route("/api/upload/file", post(upload_file::<PR, UR, SB>))
+                .route(
+                    "/api/upload/direct",
+                    post(start_direct_upload::<PR, UR, SB>),
+                )
+                .route(
+                    "/api/upload/direct/:name",
+                    post(finish_direct_upload::<PR, UR, SB>),
+                )
+                // The form around the file also needs some space
+                .layer(DefaultBodyLimit::max(MAX_FILE_BYTES + 64 * 1024))
                 .route_layer(scope(Scope::MediaWrite)),
         );
 
@@ -201,6 +218,10 @@ pub fn create_router<
             "/uploads",
             tower::ServiceBuilder::new()
                 .layer(middleware::from_fn(upload_security_headers))
+                .layer(middleware::from_fn_with_state(
+                    state.db.clone(),
+                    redirect_external_files,
+                ))
                 .service(ServeDir::new("uploads")),
         )
         // Swagger UI

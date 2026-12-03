@@ -80,7 +80,6 @@ pub struct AdminPluginListResponse {
     pub version: String,
     pub enabled: bool,
     pub status: String, // "enabled", "disabled", "pending_review"
-    pub config: Option<JsonValue>,
     pub manifest: Option<JsonValue>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -91,7 +90,6 @@ pub struct AdminPluginListResponse {
 pub struct AdminPluginUpdateRequest {
     pub enabled: Option<bool>,
     pub status: Option<String>,
-    pub config: Option<JsonValue>,
 }
 
 /// Admin plugin enable response

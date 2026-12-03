@@ -1,5 +1,6 @@
 pub mod admin_controller;
 pub mod marketplace_controller;
+pub mod media_controller;
 pub mod metrics_controller;
 pub mod openai_controller;
 pub mod plugin_controller;
@@ -9,6 +10,7 @@ pub mod user_controller;
 
 pub use admin_controller::*;
 pub use marketplace_controller::*;
+pub use media_controller::*;
 pub use metrics_controller::*;
 pub use openai_controller::*;
 pub use plugin_controller::*;
@@ -114,6 +116,25 @@ pub fn create_admin_router<
         .route(
             "/marketplace/install",
             post(install_from_marketplace::<PR, UR, SB>),
+        )
+        // Uploaded files
+        // GET  /api/admin/media           - Where files are stored
+        // POST /api/admin/media/test      - Check the plugin that stores files
+        // POST /api/admin/media/move      - Move local files to the plugin
+        // POST /api/admin/media/addresses - Use a changed public address
+        .route("/media", get(get_media::<PR, UR, SB>))
+        .route("/media/test", post(test_media_store::<PR, UR, SB>))
+        .route("/media/move", post(move_media::<PR, UR, SB>))
+        .route(
+            "/media/addresses",
+            post(update_media_addresses::<PR, UR, SB>),
+        )
+        // Plugin settings
+        // GET /api/admin/plugins/:id/settings - Settings without secrets
+        // PUT /api/admin/plugins/:id/settings - Change settings
+        .route(
+            "/plugins/:id/settings",
+            get(get_plugin_settings::<PR, UR, SB>).put(update_plugin_settings::<PR, UR, SB>),
         )
         // Access for scripts and other apps
         // GET    /api/admin/access               - Apps, tokens and possible scopes

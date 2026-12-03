@@ -46,9 +46,9 @@ export function FieldInput({ field, value, onChange, disabled }: FieldInputProps
     setUploading(true);
     setError('');
     try {
-      onChange((await api.uploadImage(file)).url);
-    } catch {
-      setError('The image could not be uploaded. Use a PNG, JPEG, GIF, WebP or AVIF file.');
+      onChange(await api.uploadFile(file));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The image could not be uploaded');
     } finally {
       setUploading(false);
     }

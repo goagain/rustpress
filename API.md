@@ -6,7 +6,7 @@ Scripts and other apps can publish on your site with a token. A token acts for t
 |---|---|
 | `posts:write` | Publish posts and other entries, edit existing ones, list content types |
 | `posts:delete` | Delete entries |
-| `media:write` | Upload images |
+| `media:write` | Upload images and other files |
 
 Create and revoke tokens under **Admin > Settings > API access**. The server stores only a hash, so a token is shown once. Tokens stop working when their user is banned or deleted.
 
@@ -31,6 +31,7 @@ The answer contains the `id` of the entry. It is public immediately, at `/posts/
 | `GET /api/posts`, `GET /api/posts/<id>` | Read entries, without a token |
 | `GET /api/content-types` | Content types and their fields |
 | `POST /api/upload/image` | Upload a PNG, JPEG, GIF, WebP or AVIF as the form field `image`. The answer contains its `url` |
+| `POST /api/upload/file` | Upload an image, document, archive, audio or video file of up to 50 MB as the form field `file`. The answer contains its `url` |
 
 To publish something other than a blog post, set its type and fields:
 
@@ -42,6 +43,12 @@ To publish something other than a blog post, set its type and fields:
   "fields": { "repository": "https://github.com/goagain/rustpress", "technologies": ["Rust"] }
 }
 ```
+
+Files of up to 2 GB can be sent directly to the external storage, if the site has one:
+
+1. `POST /api/upload/direct` with `{"filename": "talk.mp4", "size": 734003200}`. If `upload` in the answer is `null`, use `/api/upload/file` instead.
+2. Send the file to `upload.url` with the method and the headers from the answer.
+3. `POST /api/upload/direct/<upload.name>`. The answer contains the `url` to use in entries.
 
 Errors have a `message`. The status is 401 if the token is not valid, 403 if it lacks a permission, and 422 if a plugin rejected the entry.
 

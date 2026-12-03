@@ -1,7 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { Save, Eye, EyeOff, X, Loader2, Image as ImageIcon, Cloud } from 'lucide-react';
+import { Save, Eye, EyeOff, X, Loader2, Paperclip, Cloud } from 'lucide-react';
 import { api } from '../../services/api';
-import { normalizeImageUrl } from '../../utils/url';
 import { MarkdownRenderer } from '../Markdown/MarkdownRenderer';
 import { FieldInput } from './FieldInput';
 import { toForm, toValues, type FormFields } from './fields';
@@ -25,7 +24,8 @@ export function CreatePost({ contentType, postId, initialPost, onSuccess, onCanc
   const [showPreview, setShowPreview] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [uploadingImage, setUploadingImage] = useState(false);
+  // Text for the button while a file is uploaded
+  const [uploading, setUploading] = useState('');
   const [savingDraft, setSavingDraft] = useState(false);
   const [draftSaved, setDraftSaved] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -138,48 +138,28 @@ export function CreatePost({ contentType, postId, initialPost, onSuccess, onCanc
   };
 
 
-  // Handle image upload
-  const handleImageUpload = async (file: File) => {
-    if (!file.type.startsWith('image/')) {
-      setError('Please select an image file');
-      return;
-    }
-
-    setUploadingImage(true);
+  // Upload a file and insert it at the cursor
+  const handleUpload = async (file: File) => {
+    setUploading('Uploading…');
     setError('');
-
     try {
-      const result = await api.uploadImage(file);
-      
-      // Normalize URL to relative path if from same server
-      const normalizedUrl = normalizeImageUrl(result.url);
-      
-      // Insert image markdown at cursor position
+      const url = await api.uploadFile(file, (progress) =>
+        setUploading(`Uploading ${Math.round(progress * 100)}%`)
+      );
+      const name = file.name.replace(/[[\]\\]/g, '\\$&');
+      const markdown = `${file.type.startsWith('image/') ? '!' : ''}[${name}](${url})`;
       const textarea = textareaRef.current;
-      if (textarea) {
-        const start = textarea.selectionStart;
-        const end = textarea.selectionEnd;
-        const imageMarkdown = `![${file.name}](${normalizedUrl})`;
-        const newContent = 
-          content.substring(0, start) + 
-          imageMarkdown + 
-          content.substring(end);
-        setContent(newContent);
-        
-        // Set cursor position after inserted markdown
-        setTimeout(() => {
-          textarea.focus();
-          const newPosition = start + imageMarkdown.length;
-          textarea.setSelectionRange(newPosition, newPosition);
-        }, 0);
-      } else {
-        // If no cursor position, append to end
-        setContent(content + `\n![${file.name}](${normalizedUrl})\n`);
-      }
+      const start = textarea?.selectionStart ?? content.length;
+      const end = textarea?.selectionEnd ?? content.length;
+      setContent(content.substring(0, start) + markdown + content.substring(end));
+      setTimeout(() => {
+        textarea?.focus();
+        textarea?.setSelectionRange(start + markdown.length, start + markdown.length);
+      }, 0);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to upload image');
+      setError(err instanceof Error ? err.message : 'The file could not be uploaded');
     } finally {
-      setUploadingImage(false);
+      setUploading('');
     }
   };
 
@@ -187,7 +167,7 @@ export function CreatePost({ contentType, postId, initialPost, onSuccess, onCanc
   const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      handleImageUpload(file);
+      handleUpload(file);
     }
     // Reset input
     if (fileInputRef.current) {
@@ -208,7 +188,7 @@ export function CreatePost({ contentType, postId, initialPost, onSuccess, onCanc
         
         const file = item.getAsFile();
         if (file) {
-          await handleImageUpload(file);
+          await handleUpload(file);
         }
         break;
       }
@@ -221,10 +201,7 @@ export function CreatePost({ contentType, postId, initialPost, onSuccess, onCanc
     
     const files = e.dataTransfer.files;
     if (files.length > 0) {
-      const file = files[0];
-      if (file.type.startsWith('image/')) {
-        await handleImageUpload(file);
-      }
+      await handleUpload(files[0]);
     }
   };
 
@@ -339,31 +316,29 @@ export function CreatePost({ contentType, postId, initialPost, onSuccess, onCanc
               Content (Markdown){isPost && ' *'}
             </label>
             <div className="flex items-center gap-2">
-              {/* Image upload button */}
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/png,image/jpeg,image/gif,image/webp,image/avif"
                 onChange={handleFileInputChange}
                 className="hidden"
-                disabled={uploadingImage || loading}
+                disabled={!!uploading || loading}
               />
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                disabled={uploadingImage || loading}
+                disabled={!!uploading || loading}
                 className="flex items-center gap-2 px-3 py-1.5 text-sm text-soft hover:text-ink hover:bg-tint rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                title="Upload image"
+                title="Upload an image or another file"
               >
-                {uploadingImage ? (
+                {uploading ? (
                   <>
                     <Loader2 className="animate-spin" size={16} />
-                    Uploading...
+                    {uploading}
                   </>
                 ) : (
                   <>
-                    <ImageIcon size={16} />
-                    Upload Image
+                    <Paperclip size={16} />
+                    Upload file
                   </>
                 )}
               </button>
@@ -401,8 +376,8 @@ export function CreatePost({ contentType, postId, initialPost, onSuccess, onCanc
                 required={isPost}
                 rows={showPreview ? 20 : 15}
                 className="field resize-y font-mono text-sm leading-relaxed"
-                placeholder="Write your post content in Markdown format... You can paste images directly here!"
-                disabled={loading || uploadingImage}
+                placeholder="Write your post content in Markdown format... You can paste images and drop files here!"
+                disabled={loading || !!uploading}
               />
               <p className="mt-2 text-xs text-soft">
                 Supports GitHub Flavored Markdown: lists, tables, code blocks, etc.

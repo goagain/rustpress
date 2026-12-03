@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../../services/api';
 import type {
   AdminPluginListResponse,
 } from '../../types';
+import { pluginTitle } from '../../types';
 import { PluginPermissionsModal } from './PluginPermissionsModal';
 
 export function PluginsPage() {
@@ -188,7 +189,7 @@ export function PluginsPage() {
               {plugins.map((plugin) => (
                 <tr key={plugin.id}>
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    {plugin.name}
+                    {pluginTitle(plugin)}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                     {plugin.version}
@@ -220,6 +221,14 @@ export function PluginsPage() {
                     </button>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium space-x-2">
+                    {plugin.manifest?.settings?.length > 0 && (
+                      <Link
+                        to={`/plugins/${encodeURIComponent(plugin.plugin_id)}/settings`}
+                        className="px-3 py-1 bg-gray-100 text-gray-800 hover:bg-gray-200 rounded text-xs"
+                      >
+                        Settings
+                      </Link>
+                    )}
                     {plugin.status === 'pending_review' ? (
                       <button
                         onClick={() => handleManagePermissions(plugin)}
