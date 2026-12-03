@@ -12,6 +12,9 @@ import type {
   PluginPermissionsResponse,
   UpdatePluginPermissionsRequest,
   ContentType,
+  InstallOutcome,
+  MarketplaceListing,
+  ThemeInfo,
   OpenAIApiKeyResponse,
   CreateOpenAIApiKeyRequest,
   UpdateOpenAIApiKeyRequest,
@@ -307,7 +310,7 @@ export const api = {
       }
     );
     if (!response.ok) {
-      throw new Error('Failed to review plugin permissions');
+      throw new Error(await errorMessage(response, 'Failed to review plugin permissions'));
     }
   },
 
@@ -335,6 +338,57 @@ export const api = {
 
     if (!response.ok) {
       throw new Error(await errorMessage(response, 'Failed to upload plugin'));
+    }
+  },
+
+  async getMarketplace(): Promise<MarketplaceListing[]> {
+    const response = await authenticatedFetch(`${API_BASE_URL}/admin/marketplace`);
+    if (!response.ok) {
+      throw new Error(await errorMessage(response, 'Failed to load the marketplace'));
+    }
+    return response.json();
+  },
+
+  async installFromMarketplace({ kind, id, version }: MarketplaceListing): Promise<InstallOutcome> {
+    const response = await authenticatedFetch(`${API_BASE_URL}/admin/marketplace/install`, {
+      method: 'POST',
+      body: JSON.stringify({ kind, id, version }),
+    });
+    if (!response.ok) {
+      throw new Error(await errorMessage(response, 'Failed to install'));
+    }
+    return (await response.json()).result;
+  },
+
+  async getThemes(): Promise<ThemeInfo[]> {
+    const response = await authenticatedFetch(`${API_BASE_URL}/admin/themes`);
+    if (!response.ok) {
+      throw new Error(await errorMessage(response, 'Failed to load themes'));
+    }
+    return response.json();
+  },
+
+  async uploadTheme(file: File): Promise<void> {
+    const body = new FormData();
+    body.append('theme', file);
+    const token = getAccessToken();
+    const response = await fetch(`${API_BASE_URL}/admin/themes/upload`, {
+      method: 'POST',
+      headers: { ...(token && { Authorization: `Bearer ${token}` }) },
+      body,
+    });
+    if (!response.ok) {
+      throw new Error(await errorMessage(response, 'Failed to upload the theme'));
+    }
+  },
+
+  async removeTheme(id: string): Promise<void> {
+    const response = await authenticatedFetch(
+      `${API_BASE_URL}/admin/themes/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+    if (!response.ok) {
+      throw new Error(await errorMessage(response, 'Failed to remove the theme'));
     }
   },
 

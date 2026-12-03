@@ -110,13 +110,10 @@ pub async fn update_plugin<
             .await
             .map_err(incompatible)?;
 
-        let mut types = crate::content::load(&db).await.map_err(ApiError::internal)?;
-        for content_type in crate::content::declared_by(&plugin_model) {
-            if let Some(problem) = crate::content::conflict(&types, &content_type) {
-                return Err(ApiError::bad_request(problem));
-            }
-            types.push(content_type);
-        }
+        state
+            .plugin_registry
+            .check_content_types(&plugin_model)
+            .await?;
     }
 
     // Check if we're enabling the plugin and analyze new permissions
@@ -307,29 +304,14 @@ pub async fn install_plugin<
         })?;
 
     // Get the raw bytes from the field (RPK files are binary)
-    let rpk_data = field.bytes().await.map_err(|e| {
-        tracing::error!("Failed to read RPK file data: {}", e);
-        StatusCode::BAD_REQUEST
-    })?;
-
-    // Reject packages that are malformed, unsafe or made for another API version
-    state
-        .plugin_registry
-        .check_package(&rpk_data)
+    let rpk_data = field
+        .bytes()
         .await
-        .map_err(incompatible)?;
+        .map_err(|e| ApiError::new(e.status(), e.body_text()))?;
 
-    // Install plugin using plugin registry
-    let (_manifest, _update_analysis) = state
-        .plugin_registry
-        .install_plugin(&rpk_data)
-        .await
-        .map_err(|e| {
-            tracing::error!("Failed to install plugin: {}", e);
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?;
+    state.plugin_registry.install_plugin(&rpk_data).await?;
 
-    Ok(axum::http::StatusCode::CREATED)
+    Ok(StatusCode::CREATED)
 }
 
 /// Get plugin permissions
@@ -545,7 +527,7 @@ pub async fn review_plugin_permissions<
     Extension(_current_user): Extension<Arc<crate::auth::middleware::CurrentUser>>,
     Path(plugin_id): Path<String>,
     axum::Json(payload): axum::Json<ApprovePluginPermissionsRequest>,
-) -> Result<StatusCode, StatusCode> {
+) -> Result<StatusCode, ApiError> {
     // Get database connection from state
     let db = state.db.clone();
 
@@ -558,8 +540,9 @@ pub async fn review_plugin_permissions<
         .ok_or(StatusCode::NOT_FOUND)?;
 
     if plugin.status != "pending_review" {
-        return Err(StatusCode::BAD_REQUEST);
+        return Err(StatusCode::BAD_REQUEST.into());
     }
+    state.plugin_registry.check_content_types(&plugin).await?;
 
     // Update permissions first
     state
@@ -575,10 +558,12 @@ pub async fn review_plugin_permissions<
     let mut plugin_model: plugins::ActiveModel = plugin.into();
     plugin_model.status = Set("enabled".to_string());
     plugin_model.enabled = Set(true);
-    plugin_model
-        .update(&*db)
+    let plugin = plugin_model.update(&*db).await.map_err(ApiError::internal)?;
+    state
+        .plugin_registry
+        .load_plugin_from_database(&plugin.plugin_id, &plugin.version)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(ApiError::internal)?;
 
     tracing::info!("Plugin '{}' permissions approved and enabled", plugin_id);
 

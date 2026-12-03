@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../../services/api';
 import type {
   AdminPluginListResponse,
@@ -6,6 +7,7 @@ import type {
 import { PluginPermissionsModal } from './PluginPermissionsModal';
 
 export function PluginsPage() {
+  const navigate = useNavigate();
   const [plugins, setPlugins] = useState<AdminPluginListResponse[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -147,11 +149,6 @@ export function PluginsPage() {
     }
   };
 
-  const handleBrowseMarketplace = () => {
-    // TODO: Implement marketplace browsing
-    alert('Marketplace feature coming soon!');
-  };
-
   return (
     <div className="space-y-6">
       <div className="bg-white shadow-sm rounded-lg overflow-hidden">
@@ -160,7 +157,7 @@ export function PluginsPage() {
             <h3 className="text-lg font-medium text-gray-900">Plugins Management</h3>
             <div className="flex space-x-3">
               <button
-                onClick={handleBrowseMarketplace}
+                onClick={() => navigate('/marketplace')}
                 className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
               >
                 Browse Marketplace

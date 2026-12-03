@@ -2,7 +2,7 @@
 
 A theme controls how public pages look. It contains templates, static files and settings, but no executable code: templates are rendered on the server, and pages are served with a policy that blocks all scripts.
 
-The built-in theme is in [`core/themes/default`](core/themes/default) and is compiled into the server. To make your own, copy that folder to `themes/<id>/` next to the server, then choose it under **Admin > Settings > Appearance**. If a theme is missing or fails to render, the built-in theme is used and the error is logged.
+The built-in theme is in [`core/themes/default`](core/themes/default) and is compiled into the server. [`theme_samples/broadside`](theme_samples/broadside) is a smaller example. To make your own, copy one of them to `themes/<id>/` next to the server, change the `id` in `theme.toml`, and activate it under **Admin > Themes**. If a theme is missing or fails to render, the built-in theme is used and the error is logged.
 
 Debug builds reload themes on every request. Release builds load a theme once, so restart the server after changing it.
 
@@ -53,12 +53,15 @@ The fields of its content type are in `post.fields`, for example `post.fields.we
 | `asset("style.css")` | URL of an asset, with a version for caching |
 | `value \| date("%Y-%m-%d")` | Format a date |
 
-## Settings
+## theme.toml
 
 ```toml
+id = "my-theme"      # same as the directory
 name = "My theme"
 version = "1.0.0"
-description = "Shown on the Appearance page"
+api = "1.0"          # theme API version, see below
+author = "You"
+description = "Shown on the Themes page"
 
 [settings.accent]
 type = "color"       # text, textarea, color, select or checkbox
@@ -67,3 +70,15 @@ default = "#0a6b55"  # checkbox defaults are "true" or "false"
 ```
 
 Every setting is available as `theme.<name>`; checkbox values are the strings `"true"` and `"false"`. Colors are also CSS variables: `accent_dark` becomes `--accent-dark`. A `select` needs an `options` list.
+
+## Theme API
+
+The templates, variables and functions described here are theme API 1.0. Later 1.x versions only add to it, so a theme keeps working. Set `api` to the newest version whose features the theme uses: servers with an older API refuse to install it.
+
+## Share a theme
+
+```bash
+cargo rustpress theme pack themes/my-theme
+```
+
+This creates `my-theme-1.0.0.zip`, which can be uploaded under **Admin > Themes** or published in the [marketplace](https://github.com/rustpress/marketplace). Installed packages are stored as `themes/<id>.zip` and take effect without a restart.

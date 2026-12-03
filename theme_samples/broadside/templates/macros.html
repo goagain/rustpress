@@ -1,0 +1,42 @@
+{%- macro bills(entries) %}
+<ul class="bills">
+  {%- for entry in entries %}
+  <li>
+    <h3><a href="{{ entry.url }}">{{ entry.title }}</a></h3>
+    <div>
+      {%- if entry.excerpt %}
+      <p>{{ entry.excerpt }}</p>
+      {%- endif %}
+      {%- if entry.fields.technologies %}
+      <p class="small">{{ entry.fields.technologies | join(", ") }}</p>
+      {%- endif %}
+    </div>
+  </li>
+  {%- endfor %}
+</ul>
+{%- endmacro %}
+
+{%- macro notices(posts) %}
+<ul class="notices">
+  {%- for post in posts %}
+  <li>
+    <a href="{{ post.url }}">{{ post.title }}</a>
+    <time datetime="{{ post.date }}">{{ post.date | date("%b %-d, %Y") }}</time>
+  </li>
+  {%- endfor %}
+</ul>
+{%- endmacro %}
+
+{%- macro pager(page) %}
+{%- if page.total > 1 %}
+<nav class="pager" aria-label="Pages">
+  {%- if page.previous_url %}
+  <a href="{{ page.previous_url }}" rel="prev">Newer</a>
+  {%- endif %}
+  <span>Page {{ page.number }} of {{ page.total }}</span>
+  {%- if page.next_url %}
+  <a href="{{ page.next_url }}" rel="next">Older</a>
+  {%- endif %}
+</nav>
+{%- endif %}
+{%- endmacro %}

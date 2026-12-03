@@ -11,20 +11,29 @@
 //!   templates/*.html
 //!   assets/*
 //! ```
+//!
+//! Themes installed from a package are kept as `themes/<id>.zip` with the same
+//! contents, and are read without extracting them.
 
 pub mod markdown;
 pub mod view;
 
 use include_dir::{Dir, include_dir};
+use crate::plugin::registry::InstallOutcome;
 use minijinja::{Environment, Value};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
+use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 /// Compiled into the binary so the site always has a working theme.
 static DEFAULT_THEME: Dir = include_dir!("$CARGO_MANIFEST_DIR/themes/default");
 pub const DEFAULT_THEME_ID: &str = "default";
+
+/// Version of what the server offers to templates, described in THEMES.md. The
+/// same rules as for plugins apply: additions raise the minor version.
+pub const API_VERSION: (u32, u32) = (1, 0);
 
 /// Setting that stores the selected theme
 pub const ACTIVE_THEME_KEY: &str = "active_theme";
@@ -37,11 +46,16 @@ type Files = HashMap<String, Vec<u8>>;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ThemeManifest {
+    /// Same as the name of the theme's directory
+    pub id: String,
     pub name: String,
-    #[serde(default)]
     pub version: String,
+    /// Theme API version the theme was made for, such as "1.0"
+    pub api: String,
     #[serde(default)]
     pub description: String,
+    #[serde(default)]
+    pub author: String,
     #[serde(default)]
     pub settings: BTreeMap<String, ThemeSetting>,
 }
@@ -102,11 +116,17 @@ pub struct Theme {
 }
 
 impl Theme {
-    fn from_files(id: &str, mut files: Files) -> anyhow::Result<Self> {
+    fn from_files(mut files: Files) -> anyhow::Result<Self> {
         let manifest = files
             .remove("theme.toml")
             .ok_or_else(|| anyhow::anyhow!("theme.toml is missing"))?;
         let manifest: ThemeManifest = toml::from_str(std::str::from_utf8(&manifest)?)?;
+        anyhow::ensure!(valid_id(&manifest.id), "invalid theme ID");
+        anyhow::ensure!(
+            semver::Version::parse(&manifest.version).is_ok(),
+            "the theme version must look like 1.2.3"
+        );
+        crate::plugin::check_api("theme", &manifest.api, API_VERSION).map_err(anyhow::Error::msg)?;
         for (key, setting) in &manifest.settings {
             anyhow::ensure!(
                 key.chars()
@@ -142,7 +162,7 @@ impl Theme {
         });
 
         Ok(Self {
-            id: id.to_string(),
+            id: manifest.id.clone(),
             manifest,
             env,
             assets,
@@ -222,16 +242,18 @@ pub struct ThemeManager {
     dir: PathBuf,
     cache: RwLock<HashMap<String, Arc<Theme>>>,
     default: Arc<Theme>,
+    /// Only one theme is installed or removed at a time
+    install_lock: Mutex<()>,
 }
 
 impl ThemeManager {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        let default = Theme::from_files(DEFAULT_THEME_ID, embedded_files(&DEFAULT_THEME))
-            .expect("built-in theme is valid");
+        let default = Theme::from_files(embedded_files(&DEFAULT_THEME)).expect("built-in theme is valid");
         Self {
             dir: dir.into(),
             cache: RwLock::default(),
             default: Arc::new(default),
+            install_lock: Mutex::default(),
         }
     }
 
@@ -281,9 +303,11 @@ impl ThemeManager {
             .flatten()
             .flatten()
             .filter_map(|entry| entry.file_name().into_string().ok())
+            .map(|name| name.strip_suffix(".zip").map(str::to_string).unwrap_or(name))
             .filter(|id| id != DEFAULT_THEME_ID && valid_id(id) && self.get(id).is_some())
             .collect();
         ids.sort();
+        ids.dedup();
         ids.insert(0, DEFAULT_THEME_ID.to_string());
         ids
     }
@@ -291,9 +315,80 @@ impl ThemeManager {
     fn load(&self, id: &str) -> anyhow::Result<Theme> {
         anyhow::ensure!(valid_id(id), "invalid theme ID");
         let root = self.dir.join(id);
-        let mut files = Files::new();
-        read_files(&root, &root, &mut files, &mut 0)?;
-        Theme::from_files(id, files)
+        let files = if root.is_dir() {
+            let mut files = Files::new();
+            read_files(&root, &root, &mut files, &mut 0)?;
+            files
+        } else {
+            read_package(&std::fs::read(self.package_path(id))?)?
+        };
+        let theme = Theme::from_files(files)?;
+        anyhow::ensure!(theme.id == id, "theme.toml has a different ID: {:?}", theme.id);
+        Ok(theme)
+    }
+
+    fn package_path(&self, id: &str) -> PathBuf {
+        self.dir.join(format!("{id}.zip"))
+    }
+
+    /// Whether a theme was installed from a package, not copied as a directory
+    pub fn is_package(&self, id: &str) -> bool {
+        valid_id(id) && !self.dir.join(id).is_dir() && self.package_path(id).is_file()
+    }
+
+    /// Install a theme, or update it if an older version is installed. It must
+    /// have the expected ID and version, if given.
+    pub fn install(
+        &self,
+        data: &[u8],
+        expected: Option<(String, String)>,
+    ) -> anyhow::Result<InstallOutcome> {
+        let _guard = self.install_lock.lock().unwrap();
+        let theme = Theme::from_files(read_package(data)?)?;
+        let (id, version) = (&theme.id, &theme.manifest.version);
+        anyhow::ensure!(
+            expected.is_none_or(|(i, v)| (&i, &v) == (id, version)),
+            "The package does not match its marketplace entry"
+        );
+        anyhow::ensure!(
+            id != DEFAULT_THEME_ID && !self.dir.join(id).is_dir(),
+            "The theme {id:?} already exists and was not installed from a package"
+        );
+        let installed = self.is_package(id).then(|| self.get(id)).flatten();
+        let outcome = match installed {
+            None => InstallOutcome::Installed,
+            Some(old) => {
+                let old = &old.manifest.version;
+                anyhow::ensure!(
+                    semver::Version::parse(version)? > semver::Version::parse(old)?,
+                    "Version {old} is already installed"
+                );
+                InstallOutcome::Updated
+            }
+        };
+
+        // Replace the file in one step, so that a crash cannot leave half of it
+        std::fs::create_dir_all(&self.dir)?;
+        let mut file = tempfile::NamedTempFile::new_in(&self.dir)?;
+        file.write_all(data)?;
+        file.as_file().sync_all()?;
+        file.persist(self.package_path(id))?;
+        self.cache
+            .write()
+            .unwrap()
+            .insert(id.clone(), Arc::new(theme));
+        Ok(outcome)
+    }
+
+    pub fn remove(&self, id: &str) -> anyhow::Result<()> {
+        let _guard = self.install_lock.lock().unwrap();
+        anyhow::ensure!(
+            self.is_package(id),
+            "Only themes that were installed from a package can be removed here"
+        );
+        std::fs::remove_file(self.package_path(id))?;
+        self.cache.write().unwrap().remove(id);
+        Ok(())
     }
 }
 
@@ -319,6 +414,30 @@ fn embedded_files(dir: &Dir) -> Files {
         files.extend(embedded_files(child));
     }
     files
+}
+
+/// Read a theme package into memory. The actual sizes are limited, since the
+/// ones in the archive can be forged. Names are only used as keys.
+fn read_package(data: &[u8]) -> anyhow::Result<Files> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(data))?;
+    anyhow::ensure!(archive.len() <= MAX_THEME_FILES, "theme is too large");
+    let mut files = Files::new();
+    let mut remaining = MAX_THEME_BYTES;
+    for i in 0..archive.len() {
+        let entry = archive.by_index(i)?;
+        if entry.is_dir() {
+            continue;
+        }
+        let name = entry.name().to_string();
+        let mut content = Vec::new();
+        entry
+            .take(remaining as u64 + 1)
+            .read_to_end(&mut content)?;
+        anyhow::ensure!(content.len() <= remaining, "theme is too large");
+        remaining -= content.len();
+        files.insert(name, content);
+    }
+    Ok(files)
 }
 
 /// Read a theme into memory. Symbolic links are skipped so that a theme cannot
@@ -349,13 +468,13 @@ mod tests {
     use minijinja::context;
 
     fn theme(extra: &[(&str, &str)]) -> anyhow::Result<Theme> {
-        let manifest = "name = \"T\"\n[settings.accent]\ntype = \"color\"\nlabel = \"Accent\"\ndefault = \"#112233\"\n";
+        let manifest = "id = \"t\"\nname = \"T\"\nversion = \"1.0.0\"\napi = \"1.0\"\n[settings.accent]\ntype = \"color\"\nlabel = \"Accent\"\ndefault = \"#112233\"\n";
         let mut files: Files = HashMap::from([
             ("theme.toml".to_string(), manifest.into()),
             ("templates/index.html".to_string(), "index".into()),
         ]);
         files.extend(extra.iter().map(|(k, v)| (k.to_string(), v.as_bytes().to_vec())));
-        Theme::from_files("t", files)
+        Theme::from_files(files)
     }
 
     #[test]
@@ -387,6 +506,76 @@ mod tests {
         let html = t.render(&["a.html".into()], &context! { x => "<script>" });
         assert_eq!(html.unwrap(), "&lt;script&gt;");
         assert!(t.render(&["b.html".into()], &context! {}).is_err());
+    }
+
+    fn package(id: &str, version: &str, api: &str, body: &[u8]) -> Vec<u8> {
+        let manifest = format!("id = {id:?}\nname = \"P\"\nversion = {version:?}\napi = {api:?}\n");
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, content) in [
+            ("theme.toml", manifest.as_bytes()),
+            ("templates/index.html", b"v"),
+            ("assets/a", body),
+        ] {
+            zip.start_file(name, Default::default()).unwrap();
+            zip.write_all(content).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn packages_can_be_installed_updated_and_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = ThemeManager::new(dir.path());
+        let install = |data: &[u8]| manager.install(data, None);
+        let v1 = package("p", "1.0.0", "1.0", b"");
+        assert_eq!(install(&v1).unwrap(), InstallOutcome::Installed);
+        assert!(install(&v1).is_err());
+        assert_eq!(
+            install(&package("p", "1.1.0", "1.0", b"")).unwrap(),
+            InstallOutcome::Updated
+        );
+
+        // Also after a restart
+        let manager = ThemeManager::new(dir.path());
+        assert_eq!(manager.list(), [DEFAULT_THEME_ID, "p"]);
+        assert_eq!(manager.get("p").unwrap().manifest.version, "1.1.0");
+        manager.remove("p").unwrap();
+        assert!(manager.get("p").is_none());
+        assert!(manager.remove(DEFAULT_THEME_ID).is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn sample_themes_are_valid() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../theme_samples");
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let id = entry.unwrap().file_name().into_string().unwrap();
+            ThemeManager::new(dir).load(&id).unwrap();
+        }
+    }
+
+    #[test]
+    fn rejects_bad_packages() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = ThemeManager::new(dir.path());
+        std::fs::create_dir(dir.path().join("mine")).unwrap();
+        for (id, version, api) in [
+            ("../x", "1.0.0", "1.0"),
+            (DEFAULT_THEME_ID, "9.0.0", "1.0"),
+            ("mine", "1.0.0", "1.0"),
+            ("p", "1", "1.0"),
+            ("p", "1.0.0", "99.0"),
+        ] {
+            let data = package(id, version, api, b"");
+            assert!(manager.install(&data, None).is_err(), "{id} {version} {api}");
+        }
+        let expected = Some(("other".to_string(), "1.0.0".to_string()));
+        let data = package("p", "1.0.0", "1.0", b"");
+        assert!(manager.install(&data, expected).is_err());
+        let bomb = package("p", "1.0.0", "1.0", &vec![0; MAX_THEME_BYTES]);
+        assert!(bomb.len() < 1024 * 1024);
+        assert!(manager.install(&bomb, None).is_err());
+        assert!(manager.install(b"not a zip", None).is_err());
     }
 
     #[test]

@@ -3251,8 +3251,10 @@ dependencies = [
  "rustpress-migration",
  "sea-orm",
  "sea-orm-migration",
+ "semver",
  "serde",
  "serde_json",
+ "sha2",
  "syntect",
  "tempfile",
  "thiserror 1.0.69",
@@ -4624,6 +4626,7 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+ "serde_derive",
 ]
 
 [[package]]

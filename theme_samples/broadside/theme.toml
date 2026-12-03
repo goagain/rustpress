@@ -1,0 +1,35 @@
+id = "broadside"
+name = "Broadside"
+version = "1.0.0"
+api = "1.0"
+author = "RustPress"
+description = "A printed poster for your work: two inks, heavy rules and very large titles"
+
+[settings.ground]
+type = "color"
+label = "Background color"
+description = "Use a light color, since text is printed on it"
+default = "#f4c430"
+
+[settings.ink]
+type = "color"
+label = "Ink color"
+default = "#17130a"
+
+[settings.headline]
+type = "textarea"
+label = "Home page headline"
+description = "Uses the site description if empty"
+default = ""
+
+[settings.featured_type]
+type = "text"
+label = "Featured content type"
+description = "ID of the content type printed large on the home page. Leave empty to show only posts"
+default = "project"
+
+[settings.contact_url]
+type = "text"
+label = "Contact or profile link"
+description = "For example https://github.com/you or mailto:you@example.com"
+default = ""

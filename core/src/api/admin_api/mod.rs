@@ -1,4 +1,5 @@
 pub mod admin_controller;
+pub mod marketplace_controller;
 pub mod metrics_controller;
 pub mod openai_controller;
 pub mod plugin_controller;
@@ -7,6 +8,7 @@ pub mod settings_helper;
 pub mod user_controller;
 
 pub use admin_controller::*;
+pub use marketplace_controller::*;
 pub use metrics_controller::*;
 pub use openai_controller::*;
 pub use plugin_controller::*;
@@ -15,10 +17,13 @@ pub use user_controller::*;
 
 use crate::api::content_type_controller::{delete_content_type, put_content_type};
 use crate::api::post_controller::ExtendedAppState;
+use crate::marketplace::MAX_PACKAGE_BYTES;
 use crate::repository::{PostRepository, UserRepository};
 use crate::storage::StorageBackend;
 use axum::{
-    Router, middleware,
+    Router,
+    extract::DefaultBodyLimit,
+    middleware,
     routing::{delete, get, post, put},
 };
 use std::sync::Arc;
@@ -63,8 +68,7 @@ pub fn create_admin_router<
         )
         // Plugin management
         // GET /api/admin/plugins - Get all plugins
-        // POST /api/admin/plugins - Install new plugin
-        // POST /api/admin/plugins/upload - Upload RPK file
+        // POST /api/admin/plugins/upload - Install or update from an RPK file
         // PUT /api/admin/plugins/:id - Update plugin status
         // DELETE /api/admin/plugins/:id - Uninstall plugin completely
         // GET /api/admin/plugins/:id/permissions - Get plugin permissions
@@ -72,9 +76,12 @@ pub fn create_admin_router<
         // POST /api/admin/plugins/:id/review-permissions - Approve pending permissions
         .route(
             "/plugins",
-            get(get_all_plugins::<PR, UR, SB>).post(install_plugin::<PR, UR, SB>),
+            get(get_all_plugins::<PR, UR, SB>),
         )
-        .route("/plugins/upload", post(install_plugin::<PR, UR, SB>))
+        .route(
+            "/plugins/upload",
+            post(install_plugin::<PR, UR, SB>).layer(DefaultBodyLimit::max(MAX_PACKAGE_BYTES)),
+        )
         .route(
             "/plugins/:id",
             put(update_plugin::<PR, UR, SB>).delete(uninstall_plugin::<PR, UR, SB>),
@@ -86,6 +93,24 @@ pub fn create_admin_router<
         .route(
             "/plugins/:id/review-permissions",
             post(review_plugin_permissions::<PR, UR, SB>),
+        )
+        // Themes
+        // GET /api/admin/themes - Get all themes
+        // POST /api/admin/themes/upload - Install or update from a ZIP file
+        // DELETE /api/admin/themes/:id - Remove an installed theme
+        .route("/themes", get(get_themes::<PR, UR, SB>))
+        .route(
+            "/themes/upload",
+            post(upload_theme::<PR, UR, SB>).layer(DefaultBodyLimit::max(MAX_PACKAGE_BYTES)),
+        )
+        .route("/themes/:id", delete(delete_theme::<PR, UR, SB>))
+        // Marketplace
+        // GET /api/admin/marketplace - Plugins and themes that can be installed
+        // POST /api/admin/marketplace/install - Install or update one of them
+        .route("/marketplace", get(get_marketplace::<PR, UR, SB>))
+        .route(
+            "/marketplace/install",
+            post(install_from_marketplace::<PR, UR, SB>),
         )
         // OpenAI API key management
         // GET /api/admin/openai/keys - Get all API keys

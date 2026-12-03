@@ -49,6 +49,8 @@ pub fn parse_rpk(data: &[u8]) -> Result<RpkPackage, BoxError> {
     // Both values become part of a file name in the install directory.
     validate_name("plugin id", &manifest.package.id)?;
     validate_name("plugin version", &manifest.package.version)?;
+    semver::Version::parse(&manifest.package.version)
+        .map_err(|_| "The plugin version must look like 1.2.3")?;
     crate::plugin::check_api_version(&manifest)?;
     crate::plugin::validate_plugin_hooks(&manifest)?;
     for content_type in &manifest.content_types {

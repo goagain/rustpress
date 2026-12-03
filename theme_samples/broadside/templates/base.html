@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="{{ site.language }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ page.title ~ " – " ~ site.title if page.title else site.title }}</title>
+{%- if page.description %}
+<meta name="description" content="{{ page.description }}">
+<meta property="og:description" content="{{ page.description }}">
+{%- endif %}
+<meta property="og:title" content="{{ page.title or site.title }}">
+<meta property="og:type" content="{{ "article" if post else "website" }}">
+{%- if site.url %}
+{%- if page.kind != "404" %}
+<link rel="canonical" href="{{ site.url }}{{ page.path }}{% if page.number > 1 %}?page={{ page.number }}{% endif %}">
+{%- endif %}
+<link rel="alternate" type="application/rss+xml" title="{{ site.title }}" href="/feed.xml">
+{%- endif %}
+<link rel="icon" href="{{ asset("icon.svg") }}">
+<link rel="stylesheet" href="{{ variables_url }}">
+<link rel="stylesheet" href="{{ asset("style.css") }}">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="masthead">
+  <a class="name" href="/"{% if page.kind == "home" %} aria-current="page"{% endif %}>{{ site.title }}</a>
+  <nav aria-label="Main">
+    {%- for type in content_types %}
+    <a href="{{ type.url }}"{% if page.path == type.url %} aria-current="page"{% endif %}>{{ type.plural_label }}</a>
+    {%- endfor %}
+    <a href="/posts"{% if page.path == "/posts" %} aria-current="page"{% endif %}>Writing</a>
+    {%- if theme.contact_url %}
+    <a href="{{ theme.contact_url }}">Contact</a>
+    {%- endif %}
+  </nav>
+</header>
+<main id="main">
+{% block main %}{% endblock %}
+</main>
+<footer>
+  <span>{{ site.title }}</span>
+  <nav aria-label="Site">
+    {%- if site.url %}
+    <a href="/feed.xml">RSS</a>
+    {%- endif %}
+    <a href="/write" rel="nofollow">Write</a>
+  </nav>
+</footer>
+</body>
+</html>

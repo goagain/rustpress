@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block main %}
+<article>
+  <h1 class="title">{{ post.title }}</h1>
+  {%- set cover = post.fields.cover or post.fields.image %}
+  {%- if cover %}
+  <img class="cover" src="{{ cover }}" alt="">
+  {%- endif %}
+  <div class="sheet">
+    <dl>
+      {%- if post.type.id == "post" %}
+      <div><dt>Published</dt><dd><time datetime="{{ post.date }}">{{ post.date | date("%b %-d, %Y") }}</time></dd></div>
+      <div><dt>Reading time</dt><dd>{{ post.reading_minutes }} min</dd></div>
+      {%- endif %}
+      {%- if post.category %}
+      <div><dt>Category</dt><dd><a href="{{ post.category.url }}">{{ post.category.name }}</a></dd></div>
+      {%- endif %}
+      {%- for field in post.field_list if field.name not in ["cover", "image"] %}
+      <div><dt>{{ field.label }}</dt><dd>
+        {%- if field.type == "url" %}<a href="{{ field.value }}">{{ field.value | replace("https://", "") | replace("http://", "") }}</a>
+        {%- elif field.type == "image" %}<img src="{{ field.value }}" alt="">
+        {%- elif field.type == "list" %}{{ field.value | join(", ") }}
+        {%- elif field.type == "boolean" %}{{ "Yes" if field.value else "No" }}
+        {%- else %}{{ field.value }}
+        {%- endif %}</dd></div>
+      {%- endfor %}
+    </dl>
+    <div class="prose">
+{{ post.html }}
+    </div>
+  </div>
+</article>
+{% endblock %}
