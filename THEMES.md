@@ -52,6 +52,7 @@ The fields of its content type are in `post.fields`, for example `post.fields.we
 | `get_posts(type=, category=, limit=)` | Fetch entries, newest first. The type is `post` if not given |
 | `asset("style.css")` | URL of an asset, with a version for caching |
 | `value \| date("%Y-%m-%d")` | Format a date |
+| `value \| markdown` | Turn Markdown, such as a text setting, into safe HTML. Needs `api = "1.1"` |
 
 ## theme.toml
 
@@ -73,7 +74,7 @@ Every setting is available as `theme.<name>`; checkbox values are the strings `"
 
 ## Theme API
 
-The templates, variables and functions described here are theme API 1.0. Later 1.x versions only add to it, so a theme keeps working. Set `api` to the newest version whose features the theme uses: servers with an older API refuse to install it.
+The templates, variables and functions described here are theme API 1.1. Later 1.x versions only add to it, so a theme keeps working. Set `api` to the newest version whose features the theme uses: servers with an older API refuse to install it.
 
 ## Share a theme
 

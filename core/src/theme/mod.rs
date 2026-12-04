@@ -33,7 +33,7 @@ pub const DEFAULT_THEME_ID: &str = "default";
 
 /// Version of what the server offers to templates, described in THEMES.md. The
 /// same rules as for plugins apply: additions raise the minor version.
-pub const API_VERSION: (u32, u32) = (1, 0);
+pub const API_VERSION: (u32, u32) = (1, 1);
 
 /// Setting that stores the selected theme
 pub const ACTIVE_THEME_KEY: &str = "active_theme";
@@ -142,6 +142,9 @@ impl Theme {
         let mut env = Environment::new();
         env.set_fuel(Some(RENDER_FUEL));
         env.add_filter("date", format_date);
+        env.add_filter("markdown", |text: String| {
+            minijinja::Value::from_safe_string(markdown::render(&text, ""))
+        });
         let mut assets = Files::new();
         for (path, content) in files {
             if let Some(name) = path.strip_prefix("templates/") {
@@ -494,6 +497,16 @@ mod tests {
         let css = |v: &str| t.css_variables(&HashMap::from([("theme.t.accent".into(), v.into())]));
         assert_eq!(css("#abcdef"), ":root{--accent:#abcdef;}");
         assert_eq!(css("red;}body{display:none"), ":root{--accent:#112233;}");
+    }
+
+    #[test]
+    fn markdown_filter_renders_safe_html() {
+        let t = theme(&[("templates/a.html", "{{ x | markdown }}")]).unwrap();
+        let html = |x: &str| t.render(&["a.html".into()], &context! { x }).unwrap();
+        assert!(html("By [me](https://example.com)").contains("href=\"https://example.com\""));
+        let unsafe_html = html("[a](javascript:alert(1)) <script>alert(1)</script>");
+        assert!(!unsafe_html.contains("javascript:") && !unsafe_html.contains("<script"));
+        assert_eq!(html(""), "");
     }
 
     #[test]
