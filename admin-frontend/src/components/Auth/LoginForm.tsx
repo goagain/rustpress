@@ -1,6 +1,12 @@
-import { useState } from 'react';
-import { api, saveTokens, clearTokens } from '../../services/api';
-import type { LoginRequest } from '../../types';
+import { useEffect, useState } from 'react';
+import {
+  api,
+  clearTokens,
+  externalLoginUrl,
+  hasLoginResult,
+  saveTokens,
+} from '../../services/api';
+import type { LoginProvider, LoginRequest, LoginResponse } from '../../types';
 
 interface LoginFormProps {
   onSuccess?: () => void;
@@ -10,7 +16,31 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(hasLoginResult);
+  const [providers, setProviders] = useState<LoginProvider[]>([]);
+
+  const enter = async (tokens: LoginResponse) => {
+    saveTokens(tokens);
+    const user = await api.getCurrentUser();
+    if (user.role !== 'Admin' && user.role !== 'Root') {
+      clearTokens();
+      throw new Error('Only administrators can access this panel');
+    }
+    onSuccess?.();
+  };
+
+  useEffect(() => {
+    // The password still works without them
+    api.getLoginProviders().then(setProviders, () => {});
+    if (!hasLoginResult()) return;
+    api
+      .takeLoginResult()
+      .then((tokens) => tokens && enter(tokens))
+      .catch((err) => setError(err instanceof Error ? err.message : 'Login failed'))
+      .finally(() => setLoading(false));
+    // Only once, because the result can only be taken once
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -19,21 +49,7 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
 
     try {
       const credentials: LoginRequest = { username, password };
-      const response = await api.login(credentials);
-      saveTokens(response);
-
-      // Check if user is admin
-      const user = await api.getCurrentUser();
-      if (user.role !== 'Admin' && user.role !== 'Root') {
-        clearTokens();
-        setError('Only administrators can access this panel');
-        setLoading(false);
-        return;
-      }
-
-      if (onSuccess) {
-        onSuccess();
-      }
+      await enter(await api.login(credentials));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed');
     } finally {
@@ -101,6 +117,19 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
             </button>
           </div>
         </form>
+        {providers.length > 0 && (
+          <div className="space-y-3 border-t border-gray-200 pt-6">
+            {providers.map((provider) => (
+              <a
+                key={provider.id}
+                href={externalLoginUrl(provider.id)}
+                className="w-full flex justify-center py-2 px-4 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-orange-500"
+              >
+                Login with {provider.label}
+              </a>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

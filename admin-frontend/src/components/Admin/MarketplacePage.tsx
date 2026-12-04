@@ -11,7 +11,13 @@ const PERMISSIONS: Record<string, string> = {
   'ai:list_models': 'List the models of your AI provider',
   'ai:usage': 'See which plugins use AI and how many tokens',
   'media:store': 'Decide where uploaded files are stored',
+  'user:login': 'Decide which user someone signs in as',
+  'http:settings': 'Connect to the servers in its settings',
 };
+
+const describePermission = (permission: string): string =>
+  PERMISSIONS[permission] ??
+  (permission.startsWith('http:') ? `Connect to ${permission.slice(5)}` : permission);
 
 const OUTCOMES: Record<InstallOutcome, Record<MarketplaceListing['kind'], string>> = {
   installed: {
@@ -183,10 +189,10 @@ function Card({ item, busy, disabled, onInstall }: CardProps) {
           </p>
           <ul className="list-disc pl-5">
             {item.permissions.map((permission) => (
-              <li key={permission}>{PERMISSIONS[permission] ?? permission}</li>
+              <li key={permission}>{describePermission(permission)}</li>
             ))}
             {item.optional_permissions.map((permission) => (
-              <li key={permission}>If you allow it: {PERMISSIONS[permission] ?? permission}</li>
+              <li key={permission}>If you allow it: {describePermission(permission)}</li>
             ))}
           </ul>
         </div>

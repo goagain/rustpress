@@ -1,0 +1,24 @@
+/// Requests to other servers. Since 1.3.
+interface http {
+    use types.{error};
+
+    /// The address must use HTTPS and a host for which the plugin has the
+    /// permission "http:<host>", such as "http:api.example.com". With the
+    /// permission "http:settings", it can also be on a server from the plugin's
+    /// settings of the type "url", or its subdomains.
+    resource request {
+        constructor(method: string, url: string);
+        /// Replaces an earlier value
+        set-header: func(name: string, value: string);
+        set-body: func(body: list<u8>);
+        /// Redirects are not followed. Any status is a response and not an error.
+        send: func() -> result<response, error>;
+    }
+
+    resource response {
+        status: func() -> u16;
+        /// Value of the first header with this name
+        header: func(name: string) -> option<string>;
+        body: func() -> list<u8>;
+    }
+}

@@ -1,6 +1,6 @@
 use chrono::{Duration, Utc};
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::env;
 use std::sync::OnceLock;
 
@@ -110,14 +110,29 @@ impl JwtUtil {
         )
     }
 
-    /// Verify and parse Token
-    pub fn verify_token(token: &str) -> Result<Claims, jsonwebtoken::errors::Error> {
-        let token_data = decode::<Claims>(
-            token,
+    /// Sign other data, which must contain the expiration time as `exp`
+    pub fn sign<T: Serialize>(data: &T) -> Result<String, jsonwebtoken::errors::Error> {
+        encode(
+            &Header::default(),
+            data,
+            &EncodingKey::from_secret(Self::get_secret().as_bytes())?,
+        )
+    }
+
+    /// Read data that was signed by this server and has not expired. The fields
+    /// of each type must differ, so that one cannot be used as another.
+    pub fn verify<T: DeserializeOwned>(text: &str) -> Result<T, jsonwebtoken::errors::Error> {
+        let data = decode::<T>(
+            text,
             &DecodingKey::from_secret(Self::get_secret().as_bytes())?,
             &Validation::default(),
         )?;
-        Ok(token_data.claims)
+        Ok(data.claims)
+    }
+
+    /// Verify and parse Token
+    pub fn verify_token(token: &str) -> Result<Claims, jsonwebtoken::errors::Error> {
+        Self::verify(token)
     }
 
     /// Verify Refresh Token

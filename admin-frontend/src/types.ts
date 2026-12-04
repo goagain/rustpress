@@ -62,6 +62,12 @@ export interface LoginResponse {
   expires_in: number;
 }
 
+export interface LoginProvider {
+  id: string;
+  /** Name of the other site, such as "Google" */
+  label: string;
+}
+
 // Admin types
 export interface SettingItem {
   key: string;

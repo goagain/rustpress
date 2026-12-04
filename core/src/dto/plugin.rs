@@ -17,6 +17,15 @@ pub struct PluginManifest {
     /// Filled in by the administrator
     #[serde(default)]
     pub settings: Vec<crate::plugin::settings::SettingDefinition>,
+    /// Shown on the login page if the plugin has the login hooks
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<ManifestLogin>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ManifestLogin {
+    /// Name of the other site, such as "Google"
+    pub label: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

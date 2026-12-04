@@ -1,7 +1,9 @@
 //! Host-side implementations for plugin interfaces
 
 pub mod ai;
+pub mod http;
 pub mod logger;
+pub mod login;
 pub mod media;
 pub mod metrics;
 pub mod permissions;

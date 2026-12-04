@@ -1,5 +1,9 @@
 use crate::api::admin_api;
 use crate::api::content_type_controller::get_content_types;
+use crate::api::login_controller::{
+    connect_account, delete_identity, get_identities, get_providers, login_callback, start_login,
+    take_login_result,
+};
 use crate::api::mcp_controller::mcp;
 use crate::api::oauth_controller::{
     authorization_server_metadata, authorize_page, exchange_code, protected_resource_metadata,
@@ -57,6 +61,24 @@ pub fn create_router<
         // POST /api/auth/refresh - Refresh access token
         .route("/api/auth/login", post(login::<PR, UR, SB>))
         .route("/api/auth/refresh", post(refresh_token::<PR, UR, SB>))
+        // Sign in with an account on another site
+        // GET  /api/auth/providers                   - Sites to sign in with
+        // GET  /api/auth/external/:provider/start    - Go to the other site
+        // GET  /api/auth/external/:provider/callback - Come back from it
+        // POST /api/auth/external/result             - Collect the tokens
+        .route("/api/auth/providers", get(get_providers::<PR, UR, SB>))
+        .route(
+            "/api/auth/external/{provider}/start",
+            get(start_login::<PR, UR, SB>),
+        )
+        .route(
+            "/api/auth/external/{provider}/callback",
+            get(login_callback::<PR, UR, SB>),
+        )
+        .route(
+            "/api/auth/external/result",
+            post(take_login_result::<PR, UR, SB>),
+        )
         // Public posts endpoints
         .route("/api/posts", get(get_posts::<PR, UR, SB>))
         .route("/api/posts/{id}", get(get_post::<PR, UR, SB>))
@@ -148,6 +170,19 @@ pub fn create_router<
                 .delete(delete_draft::<PR, UR, SB>),
         )
         .route("/api/drafts/all", get(get_all_drafts::<PR, UR, SB>))
+        // Accounts on other sites that the user signs in with
+        // POST   /api/auth/external/:provider/connect - Add one
+        // GET    /api/auth/identities                 - List them
+        // DELETE /api/auth/identities/:provider       - Remove one
+        .route(
+            "/api/auth/external/{provider}/connect",
+            post(connect_account::<PR, UR, SB>),
+        )
+        .route("/api/auth/identities", get(get_identities::<PR, UR, SB>))
+        .route(
+            "/api/auth/identities/{provider}",
+            delete(delete_identity::<PR, UR, SB>),
+        )
         // Users RESTful API
         // GET    /api/users      - Get all users
         // POST   /api/users      - Create new user

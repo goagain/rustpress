@@ -61,6 +61,24 @@ impl HookRegistry {
             },
         );
 
+        // === Login Hooks ===
+        map.insert(
+            "start_login".into(),
+            HookDef {
+                name: "start_login",
+                required_perm: Some("user:login"),
+                description: "Called when someone signs in with an account on another site",
+            },
+        );
+        map.insert(
+            "finish_login".into(),
+            HookDef {
+                name: "finish_login",
+                required_perm: Some("user:login"),
+                description: "Called when the other site sends the person back",
+            },
+        );
+
         // To add a hook, add an interface to wit/hooks.wit, export it from the
         // plugin-host world, and call it from PluginRegistry.
 
@@ -89,6 +107,9 @@ impl HookRegistry {
 /// Hook validation errors
 #[derive(Debug, thiserror::Error)]
 pub enum HookValidationError {
+    #[error("{0}")]
+    InvalidManifest(String),
+
     #[error("Unknown hook '{0}' - not defined in host registry")]
     UnknownHook(String),
 

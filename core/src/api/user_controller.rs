@@ -1,4 +1,4 @@
-use crate::auth::middleware::find_active_user;
+use crate::auth::middleware::{CurrentUser, find_active_user};
 use crate::auth::JwtUtil;
 use crate::dto::{
     CreateUserRequest, LoginRequest, LoginResponse, RefreshTokenRequest, RefreshTokenResponse,
@@ -304,27 +304,28 @@ pub async fn login<PR: PostRepository, UR: UserRepository, SB: crate::storage::S
         return Err(StatusCode::FORBIDDEN);
     };
 
-    // Generate tokens
-    let role_str = match user.role {
+    login_response(user)
+        .map(Json)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+/// Tokens for a user who has just proved who they are
+pub fn login_response(user: CurrentUser) -> Result<LoginResponse, jsonwebtoken::errors::Error> {
+    let role = match user.role {
         UserRole::Root => "Root",
         UserRole::Admin => "Admin",
         UserRole::User => "User",
     };
-
-    let access_token =
-        JwtUtil::generate_access_token(user.id, user.username.clone(), role_str.to_string())
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    let refresh_token =
-        JwtUtil::generate_refresh_token(user.id, user.username, role_str.to_string())
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    Ok(Json(LoginResponse {
-        access_token,
-        refresh_token,
+    Ok(LoginResponse {
+        access_token: JwtUtil::generate_access_token(
+            user.id,
+            user.username.clone(),
+            role.to_string(),
+        )?,
+        refresh_token: JwtUtil::generate_refresh_token(user.id, user.username, role.to_string())?,
         token_type: "Bearer".to_string(),
         expires_in: 3600, // 1 hour
-    }))
+    })
 }
 
 /// Refresh Access Token

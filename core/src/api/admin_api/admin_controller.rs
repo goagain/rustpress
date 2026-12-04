@@ -2,6 +2,7 @@ use crate::dto::admin::{
     AdminSettingsTabsResponse, AdminSettingsUpdateRequest, SettingItem, SettingsTab,
 };
 use crate::api::admin_api::settings_helper::{encode_setting, get_all_settings};
+use crate::login::ALLOW_REGISTRATION_KEY;
 use crate::repository::{PostRepository, UserRepository};
 use crate::theme::{ACTIVE_THEME_KEY, SettingType, ThemeManager};
 use axum::{
@@ -115,6 +116,21 @@ pub async fn get_settings_tabs<
                             .clone(),
                     ),
                     input_type: "number".to_string(),
+                    options: vec![],
+                },
+                SettingItem {
+                    key: ALLOW_REGISTRATION_KEY.to_string(),
+                    label: "Allow registration".to_string(),
+                    description: Some(
+                        "Anyone can create a user by signing in with a login plugin such as Google, and can then publish posts on this site"
+                            .to_string(),
+                    ),
+                    value: serde_json::Value::Bool(
+                        settings_map
+                            .get(ALLOW_REGISTRATION_KEY)
+                            .is_some_and(|value| value == "true"),
+                    ),
+                    input_type: "checkbox".to_string(),
                     options: vec![],
                 },
             ],

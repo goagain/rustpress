@@ -32,11 +32,15 @@ wasmtime::component::bindgen!({
         "rustpress:plugin/ai.token-usage": TokenUsage,
         "rustpress:plugin/media.media-upload": crate::media::MediaUpload,
         "rustpress:plugin/media.media-deletion": crate::media::MediaDeletion,
+        "rustpress:plugin/http.request": host::http::HttpRequest,
+        "rustpress:plugin/http.response": host::http::HttpResponse,
+        "rustpress:plugin/login.login-start": crate::login::LoginStart,
+        "rustpress:plugin/login.login-callback": crate::login::LoginCallback,
     },
 });
 
 /// Plugin API provided by this server. Must match the version in `wit/world.wit`.
-pub const API_VERSION: (u32, u32) = (1, 2);
+pub const API_VERSION: (u32, u32) = (1, 3);
 
 /// Maximum size of a plugin's linear memory.
 const MAX_MEMORY_BYTES: usize = 64 * 1024 * 1024;
@@ -167,6 +171,10 @@ pub fn validate_plugin_hooks(
     use hook_registry::{HookRegistry, HookValidationError};
 
     let declared = &manifest.permissions;
+    for permission in declared.required.iter().chain(&declared.optional) {
+        host::http::check_permission(permission).map_err(HookValidationError::InvalidManifest)?;
+    }
+    crate::login::check_manifest(manifest).map_err(HookValidationError::InvalidManifest)?;
     for hook in &manifest.plugin.hooks {
         let def = HookRegistry::get_hook_def(hook)
             .ok_or_else(|| HookValidationError::UnknownHook(hook.clone()))?;

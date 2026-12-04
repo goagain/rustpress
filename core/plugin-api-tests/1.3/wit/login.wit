@@ -1,0 +1,35 @@
+/// Sign in with an account on another site, using OAuth 2.0 authorization codes.
+/// The server creates and checks the state, and decides which user of this site
+/// the account belongs to. The plugin only finds out whose account it is.
+/// Since 1.3.
+interface login {
+    /// Someone wants to sign in
+    resource login-start {
+        /// Where the other site must send the person back to
+        redirect-uri: func() -> string;
+        /// Must be returned unchanged by the other site
+        state: func() -> string;
+        /// For OpenID Connect, to be checked by finish-login
+        nonce: func() -> string;
+        /// PKCE challenge with the method S256
+        code-challenge: func() -> string;
+        /// Where to send the browser. Follows the same rules as http requests.
+        set-url: func(url: string);
+    }
+
+    /// The other site sent the person back
+    resource login-callback {
+        code: func() -> string;
+        /// These have the same values as, or belong to, those of login-start
+        redirect-uri: func() -> string;
+        nonce: func() -> string;
+        code-verifier: func() -> string;
+        /// Required. Identifies the account forever, so it must not be a name or
+        /// an email address, which can pass to someone else.
+        set-subject: func(subject: string);
+        /// Verified means that the other site checked that the person owns it
+        set-email: func(email: string, verified: bool);
+        /// Name for a new user
+        set-name: func(name: string);
+    }
+}

@@ -3,9 +3,11 @@
 use crate::ai::AiService;
 use crate::dto::CreatePostRequest;
 use crate::plugin::engine::{CALL_TIMEOUT, CompiledPlugin, PluginEngine};
+use crate::login::{LoginCallback, LoginStart};
 use crate::media::{MediaDeletion, MediaUpload};
 use crate::plugin::exports::rustpress::plugin::{
-    action_ai_token_used, delete_media, filter_post_published, store_media,
+    action_ai_token_used, delete_media, filter_post_published, finish_login, start_login,
+    store_media,
 };
 use crate::plugin::hook_registry::HookRegistry;
 use crate::plugin::loaded_plugin::LoadedPlugin;
@@ -158,6 +160,7 @@ impl PluginRegistry {
                 &manifest.settings,
                 plugin_model.config.as_ref(),
             )),
+            login_label: manifest.login.map(|login| login.label),
         };
 
         Ok(loaded_plugin)
@@ -816,6 +819,68 @@ impl PluginRegistry {
         }
     }
 
+    /// Plugins that people can sign in with, if their settings are complete
+    pub async fn login_providers(&self) -> Vec<LoadedPlugin> {
+        let mut plugins = self.get_plugins_for_hook("start_login").await;
+        plugins.retain(|p| p.login_label.is_some() && p.settings.missing().is_empty());
+        plugins.sort_by(|a, b| a.plugin_id.cmp(&b.plugin_id));
+        plugins
+    }
+
+    /// Ask a plugin where to send someone who wants to sign in
+    pub async fn start_login(
+        &self,
+        plugin: &LoadedPlugin,
+        login: LoginStart,
+    ) -> anyhow::Result<LoginStart> {
+        const HOOK: &str = "start_login";
+        let call = async {
+            let (mut store, instance) = self.instantiate(plugin, HOOK).await?;
+            let guest =
+                start_login::GuestIndices::new(&plugin.component)?.load(&mut store, &instance)?;
+            let login = store.data_mut().table.push(login)?;
+            let result = guest
+                .call_handle(&mut store, Resource::new_borrow(login.rep()))
+                .await?;
+            anyhow::Ok(result.map(|()| store.data_mut().table.delete(login)))
+        };
+        match with_timeout(call).await {
+            Ok(Ok(login)) => Ok(login?),
+            Ok(Err(reason)) => Err(anyhow::Error::msg(reason)),
+            Err(e) => {
+                tracing::error!("Plugin {} failed in {HOOK}: {e:#}", plugin.plugin_id);
+                anyhow::bail!("The plugin {} crashed", plugin.plugin_id)
+            }
+        }
+    }
+
+    /// Ask a plugin whose account was used to sign in
+    pub async fn finish_login(
+        &self,
+        plugin: &LoadedPlugin,
+        login: LoginCallback,
+    ) -> anyhow::Result<LoginCallback> {
+        const HOOK: &str = "finish_login";
+        let call = async {
+            let (mut store, instance) = self.instantiate(plugin, HOOK).await?;
+            let guest =
+                finish_login::GuestIndices::new(&plugin.component)?.load(&mut store, &instance)?;
+            let login = store.data_mut().table.push(login)?;
+            let result = guest
+                .call_handle(&mut store, Resource::new_borrow(login.rep()))
+                .await?;
+            anyhow::Ok(result.map(|()| store.data_mut().table.delete(login)))
+        };
+        match with_timeout(call).await {
+            Ok(Ok(login)) => Ok(login?),
+            Ok(Err(reason)) => Err(anyhow::Error::msg(reason)),
+            Err(e) => {
+                tracing::error!("Plugin {} failed in {HOOK}: {e:#}", plugin.plugin_id);
+                anyhow::bail!("The plugin {} crashed", plugin.plugin_id)
+            }
+        }
+    }
+
     /// Use changed settings from now on
     pub async fn apply_settings(&self, plugin_id: &str, settings: PluginSettings) {
         let settings = Arc::new(settings);
@@ -901,6 +966,7 @@ mod tests {
         ("1.0", include_bytes!("../../plugin-api-tests/1.0.wasm")),
         ("1.1", include_bytes!("../../plugin-api-tests/1.1.wasm")),
         ("1.2", include_bytes!("../../plugin-api-tests/1.2.wasm")),
+        ("1.3", include_bytes!("../../plugin-api-tests/1.3.wasm")),
     ];
 
     fn manifest(id: &str, api: &str, hooks: &str) -> crate::dto::plugin::PluginManifest {
@@ -932,6 +998,7 @@ mod tests {
                     .map(String::from)
                     .into(),
                 settings: Arc::default(),
+                login_label: None,
             })
             .await
             .unwrap();
@@ -1050,6 +1117,87 @@ mod tests {
             assert_eq!(deletion.headers["X-Delete"], "yes");
             let refused = delete("keep.png").await.unwrap_err();
             assert_eq!(refused.to_string(), "this file is kept");
+        }
+    }
+
+    #[tokio::test]
+    async fn people_can_sign_in_with_plugins() {
+        use crate::plugin::settings::{PluginSettings, SettingDefinition};
+        use axum::{http::HeaderMap, routing::post};
+
+        // Takes the place of the other site
+        let token = async |headers: HeaderMap, body: String| {
+            assert_eq!(headers["x-nonce"], "nonce");
+            assert_eq!(headers.get_all("x-nonce").iter().count(), 1);
+            assert_eq!(body, "code
+https://blog.example/callback
+verifier");
+            ([("x-subject", "42")], "Jane Doe")
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        let app = axum::Router::new().route("/token", post(token));
+        tokio::spawn(async move { axum::serve(listener, app).await });
+
+        let definitions: Vec<SettingDefinition> = serde_json::from_value(serde_json::json!([
+            { "name": "server", "label": "Server", "type": "url", "required": true },
+        ]))
+        .unwrap();
+        let values = serde_json::json!({ "server": server });
+        let old = ["1.0", "1.1", "1.2"];
+        for (api, wasm) in FIXTURES.iter().filter(|(api, _)| !old.contains(api)) {
+            let registry = registry_with("fixture.login", api, wasm).await;
+            let mut plugin = registry.get_plugin("fixture.login", "1.0.0").await.unwrap();
+            registry.unregister_plugin("fixture.login").await.unwrap();
+            plugin.registered_hooks = ["start_login", "finish_login"].map(String::from).into();
+            plugin.login_label = Some("Fixture".to_string());
+            plugin.settings = Arc::new(PluginSettings::new(&definitions, Some(&values)));
+            registry.register_plugin(&plugin).await.unwrap();
+            assert!(registry.login_providers().await.is_empty(), "permission is needed");
+
+            registry.unregister_plugin("fixture.login").await.unwrap();
+            plugin.granted_permissions.insert("user:login".to_string());
+            registry.register_plugin(&plugin).await.unwrap();
+            assert_eq!(registry.login_providers().await.len(), 1);
+            registry
+                .apply_settings("fixture.login", PluginSettings::new(&definitions, None))
+                .await;
+            assert!(registry.login_providers().await.is_empty(), "no server yet");
+
+            let start = LoginStart {
+                redirect_uri: "https://blog.example/callback".to_string(),
+                state: "state".to_string(),
+                nonce: "nonce".to_string(),
+                code_challenge: "challenge".to_string(),
+                ..Default::default()
+            };
+            let start = registry.start_login(&plugin, start).await.unwrap();
+            assert_eq!(
+                start.url,
+                server.clone()
+                    + "/authorize?redirect_uri=https://blog.example/callback"
+                    + "&state=state&nonce=nonce&code_challenge=challenge"
+            );
+
+            let finish = async |plugin: &LoadedPlugin| {
+                let callback = LoginCallback {
+                    code: "code".to_string(),
+                    redirect_uri: "https://blog.example/callback".to_string(),
+                    nonce: "nonce".to_string(),
+                    code_verifier: "verifier".to_string(),
+                    ..Default::default()
+                };
+                registry.finish_login(plugin, callback).await
+            };
+            let error = finish(&plugin).await.unwrap_err().to_string();
+            assert!(error.contains("may not send requests"), "{error}");
+
+            plugin.granted_permissions.insert("http:settings".to_string());
+            let account = finish(&plugin).await.unwrap().account;
+            assert_eq!(account.subject, "42", "API {api}");
+            assert_eq!(account.email, "jane@example.com");
+            assert!(account.email_verified);
+            assert_eq!(account.name, "Jane Doe");
         }
     }
 

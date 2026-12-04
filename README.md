@@ -130,6 +130,16 @@ HTML, SVG and other files that can contain scripts cannot be uploaded.
 
 Scripts and other apps can publish entries with a token that has only the permissions you choose. Create tokens and connect apps with OAuth under **Admin > Settings > API access**. AI assistants can manage the content through the built-in MCP server at `/mcp`. See [API.md](API.md).
 
+## 🔑 Sign In with Other Accounts
+
+Plugins can let people sign in with an account on another site, such as Google. They appear on the login pages of the writing app and the admin panel when they are enabled and their settings are complete. Enter the **Site URL** under **Admin > Settings** first, because the other site needs a fixed address to return to.
+
+- Users sign in with their password once and connect the other account under **Account** in the writing app. Accounts that are not connected are refused.
+- With **Allow registration** under **Admin > Settings**, anyone can create a user this way. New users have the role User, which can publish posts. This is off by default.
+- Users are never matched by email address, because an address can be wrong or pass to someone else.
+
+The plugin only says whose account it is. The server protects the sign-in with state, PKCE and a signed cookie, decides which user it is, and creates the tokens. Plugins cannot change the login page or see passwords.
+
 ## 🔌 Plugin System
 
 RustPress features a comprehensive plugin system using RPK (RustPress Plugin) packages. RPK is a ZIP-based format containing plugin code, assets, and a TOML manifest with explicit permission declarations.
@@ -193,6 +203,9 @@ Plugins use a two-tier permission system:
 | `ai:chat` | Sending AI requests |
 | `ai:list_models` | Listing AI models |
 | `ai:usage` | Receiving the token usage of all plugins |
+| `user:login` | Deciding which connected user someone signs in as |
+| `http:<host>` | Sending requests and the browser to one host over HTTPS, such as `http:api.example.com` |
+| `http:settings` | The same for servers that the administrator enters in settings of the type `url` |
 | `media:store` | Deciding where uploaded files are stored |
 
 ### Permission Inflation Detection
@@ -250,6 +263,8 @@ Filters run before something happens and can change it. Actions are notification
 | `action_ai_token_used` | `ai:usage` | After any plugin uses AI |
 | `store_media` | `media:store` | When a file is uploaded or moved. The plugin returns where to send it and where it can be read. Needs plugin API 1.1 |
 | `delete_media` | `media:store` | When an administrator deletes a file that the plugin stored. The plugin returns where to send the request. Needs plugin API 1.2 |
+| `start_login` | `user:login` | When someone chooses to sign in with the plugin. The plugin returns where to send the browser. Needs plugin API 1.3 |
+| `finish_login` | `user:login` | When that person comes back. The plugin finds out whose account it is. Needs plugin API 1.3 |
 
 ### Security Gatekeeper System
 
@@ -299,7 +314,7 @@ export!(Plugin);
 
 Plugins built for 1.0 keep working on every 1.x server. This holds because 1.x releases only add functions, every hook is optional, and data is passed as resources with methods rather than records. The rules are in [`wit/world.wit`](wit/world.wit), and `cargo test` checks them by loading [plugins compiled for past versions](core/plugin-api-tests).
 
-Version 1.1 added settings and the hook `store_media`. Version 1.2 added the hook `delete_media`.
+Version 1.1 added settings and the hook `store_media`. Version 1.2 added the hook `delete_media`. Version 1.3 added `http` requests and the hooks to sign in.
 
 A plugin that needs a newer API than the server provides is refused on upload, with a message asking to update RustPress.
 
@@ -416,6 +431,13 @@ required = true
 ```
 
 Settings have the type `text`, `url`, `secret`, `select` or `checkbox`. Plugins read them with `settings::get("api_key")`. A secret is never sent to the browser again.
+
+Plugins with the hooks `start_login` and `finish_login` also need a label for the login page:
+
+```toml
+[package.metadata.rustpress.login]
+label = "Google"
+```
 
 #### Example Plugin Structure
 

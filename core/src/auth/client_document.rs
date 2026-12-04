@@ -72,6 +72,27 @@ fn is_public(ip: IpAddr) -> bool {
     }
 }
 
+/// A client that connects only to the public addresses of a host, so that the
+/// host cannot point to a server in the internal network
+pub async fn public_client(host: &str) -> Result<reqwest::Client, String> {
+    let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host, 443))
+        .await
+        .map_err(|e| e.to_string())?
+        .collect();
+    if addresses.is_empty() || !addresses.iter().all(|a| is_public(a.ip())) {
+        return Err("not a public address".to_string());
+    }
+    // Connect to exactly the addresses that were checked
+    reqwest::Client::builder()
+        .user_agent(concat!("RustPress/", env!("CARGO_PKG_VERSION")))
+        .resolve_to_addrs(host, &addresses)
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
 /// Read the document of an app
 pub async fn fetch(client_id: &str) -> Result<ClientDocument, String> {
     let (url, host) =
@@ -81,21 +102,8 @@ pub async fn fetch(client_id: &str) -> Result<ClientDocument, String> {
         format!("The information about this app could not be read from {host}")
     };
 
-    let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 443))
+    let mut response = public_client(&host)
         .await
-        .map_err(|e| unreachable(&e))?
-        .collect();
-    if addresses.is_empty() || !addresses.iter().all(|a| is_public(a.ip())) {
-        return Err(unreachable(&"not a public address"));
-    }
-    // Connect to exactly the addresses that were checked
-    let mut response = reqwest::Client::builder()
-        .user_agent(concat!("RustPress/", env!("CARGO_PKG_VERSION")))
-        .resolve_to_addrs(&host, &addresses)
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .timeout(Duration::from_secs(10))
-        .build()
         .map_err(|e| unreachable(&e))?
         .get(url)
         .header("Accept", "application/json")

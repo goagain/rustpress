@@ -2,7 +2,8 @@ use std::time::Duration;
 
 use super::PluginHostState;
 use super::exports::rustpress::plugin::{
-    action_ai_token_used, delete_media, filter_post_published, store_media,
+    action_ai_token_used, delete_media, filter_post_published, finish_login, start_login,
+    store_media,
 };
 use crate::dto::plugin::PluginManifest;
 use anyhow::Context;
@@ -100,6 +101,8 @@ impl PluginEngine {
                 }
                 "store_media" => store_media::GuestIndices::new(&plugin).map(drop),
                 "delete_media" => delete_media::GuestIndices::new(&plugin).map(drop),
+                "start_login" => start_login::GuestIndices::new(&plugin).map(drop),
+                "finish_login" => finish_login::GuestIndices::new(&plugin).map(drop),
                 other => anyhow::bail!("Unknown hook: {other}"),
             }
             .map_err(anyhow::Error::from)
