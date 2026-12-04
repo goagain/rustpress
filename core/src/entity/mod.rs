@@ -14,4 +14,5 @@ pub mod post_drafts;
 pub mod post_versions;
 pub mod posts;
 pub mod settings;
+pub mod user_identities;
 pub mod users;

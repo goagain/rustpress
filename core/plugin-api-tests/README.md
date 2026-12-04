@@ -4,15 +4,15 @@
 
 Sites with RustPress are running, so **never rebuild or delete a fixture of a released version.** If a test fails after a change in `/wit`, the change breaks existing plugins. See the rules in [`/wit/world.wit`](../../wit/world.wit).
 
-When releasing a new minor version, for example 1.3:
+When releasing a new minor version, for example 1.4:
 
-1. Copy `1.2/` to `1.3/`, replace its `wit/` with the current files, and change the versions in `src/lib.rs`.
+1. Copy `1.3/` to `1.4/`, replace its `wit/` with the current files, and change the versions in `src/lib.rs`.
 2. Use every new function, then build it:
 
    ```bash
-   cd core/plugin-api-tests/1.3
+   cd core/plugin-api-tests/1.4
    cargo build --release --target wasm32-wasip2
-   cp target/wasm32-wasip2/release/fixture.wasm ../1.3.wasm
+   cp target/wasm32-wasip2/release/fixture.wasm ../1.4.wasm
    ```
 
 3. Add it to the tests in `core/src/plugin/registry.rs`.

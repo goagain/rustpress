@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { api, saveTokens } from '../../services/api';
+import { useEffect, useState } from 'react';
+import { api, externalLoginUrl, hasLoginResult, saveTokens } from '../../services/api';
+import type { LoginProvider } from '../../types';
 
 interface LoginFormProps {
   onSuccess?: () => void;
@@ -9,7 +10,26 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(hasLoginResult);
+  const [providers, setProviders] = useState<LoginProvider[]>([]);
+
+  useEffect(() => {
+    // The password still works without them
+    api.getLoginProviders().then(setProviders, () => {});
+    if (!hasLoginResult()) return;
+    api
+      .takeLoginResult()
+      .then((tokens) => {
+        if (tokens) {
+          saveTokens(tokens);
+          onSuccess?.();
+        }
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : 'Could not sign in'))
+      .finally(() => setLoading(false));
+    // Only once, because the result can only be taken once
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -68,6 +88,19 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
           {loading ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
+      {providers.length > 0 && (
+        <div className="mt-5 space-y-3 border-t border-rule pt-5">
+          {providers.map((provider) => (
+            <a
+              key={provider.id}
+              href={externalLoginUrl(provider.id)}
+              className="btn w-full justify-center"
+            >
+              Sign in with {provider.label}
+            </a>
+          ))}
+        </div>
+      )}
       <a href="/" className="mt-8 text-soft hover:text-accent hover:underline">
         Back to the site
       </a>

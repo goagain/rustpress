@@ -70,6 +70,23 @@ export interface LoginResponse {
   expires_in: number;
 }
 
+export interface LoginProvider {
+  id: string;
+  /** Name of the other site, such as "Google" */
+  label: string;
+}
+
+/** An account on another site that the user can sign in with */
+export interface Identity {
+  provider: string;
+  label: string;
+  /** False if the plugin was disabled or removed */
+  available: boolean;
+  email: string | null;
+  /** Null if no account is connected */
+  connected_at: string | null;
+}
+
 export interface User {
   id: number;
   username: string;

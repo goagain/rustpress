@@ -11,4 +11,6 @@ pub struct LoadedPlugin {
     pub component: super::engine::CompiledPlugin,
     pub granted_permissions: HashSet<String>,
     pub settings: Arc<PluginSettings>,
+    /// Name of the other site, if people can sign in with this plugin
+    pub login_label: Option<String>,
 }

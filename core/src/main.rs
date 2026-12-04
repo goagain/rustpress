@@ -10,6 +10,7 @@ mod auth;
 mod content;
 mod dto;
 mod entity;
+mod login;
 mod marketplace;
 mod media;
 mod metrics;

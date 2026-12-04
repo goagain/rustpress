@@ -449,7 +449,11 @@ fn get_permission_description(permission: &str) -> Option<String> {
         "ai:list_models" => Some("List available AI models".to_string()),
         "ai:chat" => Some("Access to AI chat completion APIs".to_string()),
         "media:store" => Some("Decide where uploaded files are stored".to_string()),
-        _ => None,
+        "user:login" => Some("Decide which user someone signs in as".to_string()),
+        "http:settings" => Some("Connect to the servers in its settings".to_string()),
+        _ => permission
+            .strip_prefix("http:")
+            .map(|host| format!("Connect to {host}")),
     }
 }
 

@@ -1,6 +1,7 @@
 import type {
   LoginRequest,
   LoginResponse,
+  LoginProvider,
   AdminSettingsTabsResponse,
   AdminSettingsUpdateRequest,
   AdminUserListResponse,
@@ -124,6 +125,15 @@ const errorMessage = async (response: Response, fallback: string): Promise<strin
   return data?.message || fallback;
 };
 
+// Address that signs in on another site and then comes back to this page
+export const externalLoginUrl = (provider: string): string => {
+  const page = window.location.pathname + window.location.search;
+  return `${API_BASE_URL}/auth/external/${encodeURIComponent(provider)}/start?return_to=${encodeURIComponent(page)}`;
+};
+
+// Whether the browser just came back from another site
+export const hasLoginResult = (): boolean => window.location.hash === '#login-result';
+
 // API methods
 export const api = {
   // Authentication related
@@ -141,6 +151,25 @@ export const api = {
     }
 
     return response.json();
+  },
+
+  async getLoginProviders(): Promise<LoginProvider[]> {
+    const response = await fetch(`${API_BASE_URL}/auth/providers`);
+    if (!response.ok) {
+      throw new Error('Failed to load the ways to sign in');
+    }
+    return response.json();
+  },
+
+  /** Returns nothing if an account was connected instead. Works only once. */
+  async takeLoginResult(): Promise<LoginResponse | null> {
+    history.replaceState(history.state, '', window.location.pathname + window.location.search);
+    const response = await fetch(`${API_BASE_URL}/auth/external/result`, { method: 'POST' });
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      throw new Error(data?.message || 'Could not sign in');
+    }
+    return response.status === 204 ? null : response.json();
   },
 
   async getCurrentUser() {

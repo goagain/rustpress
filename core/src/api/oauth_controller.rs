@@ -48,7 +48,7 @@ fn clean_name(name: &str) -> Result<String, ApiError> {
     Ok(name.to_string())
 }
 
-fn is_loopback(url: &Url) -> bool {
+pub fn is_loopback(url: &Url) -> bool {
     url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"))
 }
 
@@ -88,19 +88,24 @@ fn pkce_matches(challenge: &str, verifier: &str) -> bool {
         && URL_SAFE_NO_PAD.encode(Sha256::digest(verifier)) == challenge
 }
 
+/// Public address of the site from the settings
+pub async fn configured_origin(db: &Arc<DatabaseConnection>) -> Result<Option<String>, ApiError> {
+    let url = get_setting(db, "site_url")
+        .await
+        .map_err(ApiError::internal)?
+        .and_then(|url| Url::parse(url.trim()).ok())
+        .filter(|url| matches!(url.scheme(), "http" | "https"));
+    Ok(url.map(|url| url.origin().ascii_serialization()))
+}
+
 /// Public address of the site, such as `https://example.com`. Apps compare it
 /// with the address that they connected to, so it should be set in the settings.
 pub async fn site_origin(
     db: &Arc<DatabaseConnection>,
     headers: &HeaderMap,
 ) -> Result<String, ApiError> {
-    let configured = get_setting(db, "site_url")
-        .await
-        .map_err(ApiError::internal)?
-        .and_then(|url| Url::parse(url.trim()).ok())
-        .filter(|url| matches!(url.scheme(), "http" | "https"));
-    if let Some(url) = configured {
-        return Ok(url.origin().ascii_serialization());
+    if let Some(origin) = configured_origin(db).await? {
+        return Ok(origin);
     }
     let host = headers
         .get(header::HOST)
