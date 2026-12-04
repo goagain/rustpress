@@ -52,6 +52,9 @@ a { color: var(--link); text-underline-offset: 0.18em; text-decoration-thickness
 .site-header nav a, .site-footer a { color: var(--soft); text-decoration: none; }
 .site-header nav a:hover, .site-footer a:hover { color: var(--link); text-decoration: underline; }
 .site-header nav a[aria-current] { color: var(--ink); text-decoration: underline; text-decoration-color: var(--link); text-decoration-thickness: 2px; text-underline-offset: 0.4em; }
+.footer-text { display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; }
+.footer-text p { margin: 0; }
+.footer-text a { text-decoration: underline; }
 .site-footer { padding-block: 1.5rem 2.5rem; color: var(--soft); font-size: 0.9375rem; }
 
 /* Home and lists */

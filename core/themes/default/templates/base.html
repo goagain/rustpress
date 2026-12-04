@@ -43,7 +43,10 @@
 {% block main %}{% endblock %}
 </main>
 <footer class="site-footer wrap">
-  <span>{{ site.title }}</span>
+  <div class="footer-text">
+    <span>{{ site.title }}</span>
+    {{ theme.footer_text | markdown }}
+  </div>
   <nav aria-label="Site">
     {%- if theme.contact_url %}
     <a href="{{ theme.contact_url }}">Contact</a>
